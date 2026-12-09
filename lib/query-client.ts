@@ -36,7 +36,7 @@ function toFriendlyErrorMessage(raw: string, status: number): string {
   if (msg.includes("failed to fetch") || msg.includes("network")) {
     return "Não foi possível conectar. Verifique sua internet.";
   }
-  if (status === 401) {
+  if (status === 401 && !msg.includes("google")) {
     return "Email ou senha inválidos.";
   }
   if (status >= 500) {

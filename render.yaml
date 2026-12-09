@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: toma-ai-api
+    runtime: node
+    plan: free
+    # --include=dev: o postinstall usa patch-package, que é devDependency.
+    buildCommand: npm ci --include=dev && npm run server:build
+    startCommand: npm run server:prod
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: DOSE_MONITOR_MODE
+        value: cron
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: REVENUECAT_SECRET_API_KEY
+        sync: false
+      - key: REVENUECAT_WEBHOOK_SECRET
+        sync: false

@@ -16,6 +16,17 @@ import bcrypt from "bcryptjs";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { sendPushToUsers } from "./services/push";
+import { fetchSubscription } from "./services/revenuecat";
+import { runDoseMonitorCycle } from "./services/dose-monitor";
+import { randomInt } from "node:crypto";
+import {
+  bearerToken,
+  forgotPasswordLimiter,
+  loginLimiter,
+  resetPasswordLimiter,
+  safeEqual,
+  signupLimiter,
+} from "./security";
 
 declare module "express-session" {
   interface SessionData {
@@ -141,6 +152,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       store: new PgSession({
         conString: process.env.DATABASE_URL,
         createTableIfMissing: true,
+        // O padrão (15 min) acordaria o banco gratuito sem necessidade.
+        pruneSessionInterval: 6 * 60 * 60,
       }),
       secret: process.env.SESSION_SECRET || "medcontrol-secret-key",
       name: "toma.sid",
@@ -156,7 +169,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
     })
   );
 
-  app.post("/api/auth/register", async (req: Request, res: Response) => {
+  app.post("/api/cron/dose-check", async (req: Request, res: Response) => {
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) {
+      return res.status(503).json({ message: "Cron not configured" });
+    }
+    if (!safeEqual(bearerToken(req), cronSecret)) {
+      return res.status(401).json({ message: "Invalid cron token" });
+    }
+    try {
+      await runDoseMonitorCycle();
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Cron dose check error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
+  app.post("/api/auth/register", signupLimiter, async (req: Request, res: Response) => {
     try {
       const parsed = insertUserSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -187,7 +217,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/auth/login", async (req: Request, res: Response) => {
+  app.post("/api/auth/login", loginLimiter, async (req: Request, res: Response) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -223,7 +253,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     });
   });
 
-  app.post("/api/auth/google", async (req: Request, res: Response) => {
+  app.delete("/api/auth/account", requireAuth, async (req: Request, res: Response) => {
+    try {
+      await storage.deleteAccount(req.session.userId!);
+      req.session.destroy(() => {
+        res.clearCookie("toma.sid");
+        res.json({ message: "Conta excluída" });
+      });
+    } catch (error) {
+      console.error("Delete account error:", error);
+      res.status(500).json({ message: "Não foi possível excluir a conta" });
+    }
+  });
+
+  app.post("/api/auth/google", signupLimiter, async (req: Request, res: Response) => {
     try {
       const parsed = googleAuthSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -282,7 +325,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { password: _, ...safeUser } = user;
       res.json(safeUser);
     } catch (error) {
-      console.error("Google auth error:", error);
+      console.error("Google auth error:", error instanceof Error ? error.message : error);
       res.status(500).json({ message: "Falha na autenticação com Google" });
     }
   });
@@ -365,7 +408,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/auth/forgot-password", async (req: Request, res: Response) => {
+  app.post("/api/auth/forgot-password", forgotPasswordLimiter, async (req: Request, res: Response) => {
     try {
       const { email } = req.body ?? {};
       if (!email || typeof email !== "string") {
@@ -376,7 +419,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) return res.json({ message: "Se o email existir, um código será enviado." });
 
       await storage.deleteExpiredPasswordResetCodes();
-      const code = String(Math.floor(100000 + Math.random() * 900000));
+      const code = String(randomInt(100000, 1000000));
       const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
       await storage.createPasswordResetCode(user.id, code, expiresAt);
 
@@ -404,14 +447,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/auth/reset-password", async (req: Request, res: Response) => {
+  app.post("/api/auth/reset-password", resetPasswordLimiter, async (req: Request, res: Response) => {
     try {
-      const { code, newPassword } = req.body ?? {};
-      if (!code || !newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
-        return res.status(400).json({ message: "Código e senha (mínimo 6 caracteres) são obrigatórios" });
+      const { email, code, newPassword } = req.body ?? {};
+      if (!email || typeof email !== "string" || !code || typeof newPassword !== "string" || newPassword.length < 6) {
+        return res.status(400).json({ message: "Email, código e senha (mínimo 6 caracteres) são obrigatórios" });
       }
-      const record = await storage.getPasswordResetByCode(String(code));
-      if (!record) return res.status(400).json({ message: "Código inválido ou expirado" });
+      const user = await storage.getUserByEmail(email.trim().toLowerCase());
+      const record = user ? await storage.getPasswordResetByUser(user.id) : undefined;
+      if (!record || !safeEqual(record.code, String(code))) {
+        return res.status(400).json({ message: "Código inválido ou expirado" });
+      }
       if (record.expiresAt < new Date()) {
         await storage.deletePasswordResetCode(record.id);
         return res.status(400).json({ message: "Código expirado" });
@@ -438,72 +484,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
-      const { planType, source, selectedInterval, customerInfo } = req.body ?? {};
-
-      // Backward-compatible branch used by legacy clients.
-      if (planType && typeof planType === "string" && ["FREE", "PREMIUM"].includes(planType)) {
-        const updated = await storage.updateUser(req.session.userId!, {
-          planType: planType as "FREE" | "PREMIUM",
-          subscriptionStatus: planType === "PREMIUM" ? "ACTIVE" : "INACTIVE",
-          subscriptionWillRenew: planType === "PREMIUM",
-          subscriptionLastEventAt: new Date(),
-        });
-        const { password: _, ...safeUser } = updated;
-        return res.json(safeUser);
-      }
-
+      const { source, selectedInterval } = req.body ?? {};
       if (source !== "revenuecat") {
         return res.status(400).json({ message: "Invalid sync source" });
       }
 
-      const activeEntitlements = customerInfo?.entitlements?.active ?? {};
-      const entitlementEntry =
-        activeEntitlements?.[REVENUECAT_ENTITLEMENT_ID] ||
-        Object.values(activeEntitlements)[0] ||
-        null;
+      const verified = await fetchSubscription(user.id, REVENUECAT_ENTITLEMENT_ID);
 
-      if (!entitlementEntry) {
-        const updated = await storage.updateUser(req.session.userId!, {
+      let updated = user;
+      if (!verified) {
+        // Sem chave secreta, só o webhook do RevenueCat altera o plano.
+        console.warn("sync-plan: REVENUECAT_SECRET_API_KEY não configurada");
+      } else if (!verified.active) {
+        updated = await storage.updateUser(user.id, {
           planType: "FREE",
-          subscriptionStatus: "EXPIRED",
+          subscriptionStatus: user.subscriptionStatus === "INACTIVE" ? "INACTIVE" : "EXPIRED",
           subscriptionWillRenew: false,
           subscriptionLastEventAt: new Date(),
         });
-        const { password: _, ...safeUser } = updated;
-        return res.json(safeUser);
+      } else {
+        const { productId, startedAt, expiresAt, willRenew, store } = verified.active;
+        updated = await storage.updateUser(user.id, {
+          planType: "PREMIUM",
+          subscriptionStatus: willRenew ? "ACTIVE" : "CANCELED",
+          subscriptionInterval: inferInterval(productId, selectedInterval),
+          subscriptionProductId: productId,
+          subscriptionEntitlementId: REVENUECAT_ENTITLEMENT_ID,
+          revenueCatCustomerId: verified.customerId || user.revenueCatCustomerId,
+          subscriptionStore: store || user.subscriptionStore,
+          subscriptionWillRenew: willRenew,
+          subscriptionStartedAt: startedAt || user.subscriptionStartedAt,
+          subscriptionExpiresAt: expiresAt,
+          subscriptionCanceledAt: willRenew ? null : user.subscriptionCanceledAt,
+          subscriptionLastEventAt: new Date(),
+        });
       }
 
-      const entitlement = entitlementEntry as Record<string, unknown>;
-      const expiresAt = toDateOrNull(entitlement.expirationDate);
-      const startedAt =
-        toDateOrNull(entitlement.latestPurchaseDate) ||
-        toDateOrNull(entitlement.originalPurchaseDate) ||
-        new Date();
-      const willRenew =
-        typeof entitlement.willRenew === "boolean" ? entitlement.willRenew : true;
-      const productId =
-        (entitlement.productIdentifier as string | undefined) || null;
-      const interval = inferInterval(productId, selectedInterval);
-      const nextPlanType = resolvePlanTypeFromSubscription(true, expiresAt);
-
-      const updated = await storage.updateUser(req.session.userId!, {
-        planType: nextPlanType,
-        subscriptionStatus: willRenew ? "ACTIVE" : "CANCELED",
-        subscriptionInterval: interval,
-        subscriptionProductId: productId,
-        subscriptionEntitlementId: REVENUECAT_ENTITLEMENT_ID,
-        revenueCatCustomerId:
-          (customerInfo?.originalAppUserId as string | undefined) ||
-          (customerInfo?.appUserID as string | undefined) ||
-          user.revenueCatCustomerId,
-        subscriptionStore:
-          (entitlement.store as string | undefined) || user.subscriptionStore,
-        subscriptionWillRenew: willRenew,
-        subscriptionStartedAt: startedAt,
-        subscriptionExpiresAt: expiresAt,
-        subscriptionCanceledAt: willRenew ? null : user.subscriptionCanceledAt,
-        subscriptionLastEventAt: new Date(),
-      });
       const { password: _, ...safeUser } = updated;
       res.json(safeUser);
     } catch (error) {
@@ -515,13 +531,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/revenuecat/webhook", async (req: Request, res: Response) => {
     try {
       const webhookSecret = process.env.REVENUECAT_WEBHOOK_SECRET;
-      const authHeader = req.header("authorization") || "";
-      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : authHeader.trim();
+      const token = bearerToken(req);
 
       if (!webhookSecret) {
         return res.status(503).json({ message: "Webhook not configured" });
       }
-      if (token !== webhookSecret) {
+      if (!safeEqual(token, webhookSecret)) {
         return res.status(401).json({ message: "Invalid webhook token" });
       }
 
@@ -799,6 +814,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { medId, timeMillis } = req.body;
       if (!medId || !timeMillis) {
         return res.status(400).json({ message: "medId and timeMillis required" });
+      }
+
+      const med = await storage.getMedicationById(String(medId));
+      if (!med || med.ownerId !== req.session.userId) {
+        return res.status(403).json({ message: "Acesso negado" });
       }
 
       const schedule = await storage.createSchedule({
@@ -1156,7 +1176,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Only MASTER users can view dependent history" });
       }
 
-      const depId = req.params.id;
+      const depId = req.params.id as string;
+      const masterConns = await storage.getConnectionsByMaster(req.session.userId!);
+      if (!masterConns.some((c) => c.dependentId === depId && c.status === "ACCEPTED")) {
+        return res.status(403).json({ message: "Você não tem acesso ao histórico deste dependente" });
+      }
       const schedules = await storage.getSchedulesByOwnerWithStatus(depId, ["TAKEN", "MISSED"]);
       const meds = await storage.getMedicationsByOwner(depId);
       const medMap = new Map(meds.map(m => [m.id, m]));
@@ -1196,7 +1220,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/notifications/:id/read", requireAuth, async (req: Request, res: Response) => {
     try {
-      await storage.markNotificationRead(req.params.id);
+      await storage.markNotificationRead(req.params.id as string, req.session.userId!);
       res.json({ message: "Notification marked as read" });
     } catch (error) {
       console.error("Mark notification read error:", error);

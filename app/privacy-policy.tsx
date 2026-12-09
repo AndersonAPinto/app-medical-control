@@ -34,7 +34,7 @@ export default function PrivacyPolicyScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + (Platform.OS === "web" ? 34 : 0) + 40 }]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.lastUpdate, { color: colors.textSecondary }]}>Última atualização: Fevereiro 2026</Text>
+        <Text style={[styles.lastUpdate, { color: colors.textSecondary }]}>Última atualização: Dezembro 2026</Text>
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>1. Informações que Coletamos</Text>
         <Text style={[styles.paragraph, { color: colors.textSecondary }]}>
@@ -44,6 +44,8 @@ export default function PrivacyPolicyScreen() {
         <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Informações sobre medicamentos (nome, dosagem, estoque)</Text>
         <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Registros de doses tomadas</Text>
         <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Conexões entre usuários (responsáveis e dependentes)</Text>
+        <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Foto de perfil, quando você decide adicionar</Text>
+        <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Identificador do aparelho para envio de notificações</Text>
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>2. Como Usamos suas Informações</Text>
         <Text style={[styles.paragraph, { color: colors.textSecondary }]}>
@@ -56,7 +58,7 @@ export default function PrivacyPolicyScreen() {
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>3. Compartilhamento de Dados</Text>
         <Text style={[styles.paragraph, { color: colors.textSecondary }]}>
-          Não vendemos nem compartilhamos seus dados pessoais com terceiros para fins comerciais. Seus dados de medicamentos são compartilhados apenas com os usuários que você conectou (responsáveis e dependentes).
+          Não vendemos nem compartilhamos seus dados pessoais com terceiros para fins comerciais. Seus dados de medicamentos são compartilhados apenas com os usuários que você conectou (responsáveis e dependentes). Para o aplicativo funcionar, usamos prestadores de serviço que processam dados em nosso nome: Google (login e entrega de notificações), Expo (notificações), RevenueCat (assinaturas), Resend (e-mails de recuperação de senha) e provedores de hospedagem do servidor e do banco de dados.
         </Text>
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>4. Segurança dos Dados</Text>
@@ -66,7 +68,7 @@ export default function PrivacyPolicyScreen() {
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>5. Armazenamento</Text>
         <Text style={[styles.paragraph, { color: colors.textSecondary }]}>
-          Seus dados são armazenados em servidores seguros enquanto sua conta estiver ativa. Você pode solicitar a exclusão de seus dados a qualquer momento.
+          Seus dados são armazenados em servidores seguros enquanto sua conta estiver ativa. Você pode excluir sua conta e seus dados a qualquer momento em Perfil &gt; Excluir minha conta, ou pedir a exclusão pelo e-mail de contato.
         </Text>
 
         <Text style={[styles.sectionTitle, { color: colors.text }]}>6. Seus Direitos</Text>

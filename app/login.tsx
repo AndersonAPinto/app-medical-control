@@ -38,10 +38,7 @@ export default function LoginScreen() {
     setGoogleLoading(true);
     try {
       const idToken = await signInWithGoogle();
-      if (!idToken) {
-        showError("Não foi possível obter as credenciais do Google");
-        return;
-      }
+      if (!idToken) return;
       await loginWithGoogle(idToken);
       router.replace("/(tabs)");
     } catch (err: any) {

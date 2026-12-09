@@ -120,7 +120,7 @@ function ConnectionItem({
 
 export default function ConnectionsScreen() {
   const insets = useSafeAreaInsets();
-  const { user, refreshUser } = useAuth();
+  const { user } = useAuth();
   const { isDark } = useTheme();
   const colors = isDark ? Colors.dark : Colors.light;
   const [searchText, setSearchText] = useState("");
@@ -192,16 +192,9 @@ export default function ConnectionsScreen() {
       confirmLabel: "Fazer Upgrade",
       cancelLabel: "Cancelar",
       confirmColor: colors.warning,
-      onConfirm: async () => {
-        setDialog((prev) => (prev ? { ...prev, loading: true } : prev));
-        try {
-          await apiRequest("POST", "/api/auth/upgrade");
-          await refreshUser();
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          showInfoDialog("Sucesso", "Plano atualizado para Premium!", "checkmark-circle", colors.success, colors.success);
-        } catch (e: any) {
-          showInfoDialog("Não foi possível fazer upgrade", e.message || "Não foi possível realizar o upgrade.", "alert-circle", colors.danger, colors.danger);
-        }
+      onConfirm: () => {
+        setDialog(null);
+        router.push("/subscription");
       },
     });
   };

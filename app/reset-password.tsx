@@ -10,7 +10,7 @@ import {
   KeyboardAvoidingView,
   ScrollView,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
@@ -19,6 +19,8 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 
 export default function ResetPasswordScreen() {
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ email?: string }>();
+  const [email, setEmail] = useState(params.email ?? "");
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -27,7 +29,7 @@ export default function ResetPasswordScreen() {
   const [dialog, setDialog] = useState<{ title: string; message: string; success?: boolean } | null>(null);
 
   const handleSubmit = async () => {
-    if (!code.trim() || !newPassword || !confirmPassword) {
+    if (!email.trim() || !code.trim() || !newPassword || !confirmPassword) {
       setDialog({ title: "Campos obrigatórios", message: "Preencha todos os campos." });
       return;
     }
@@ -41,7 +43,11 @@ export default function ResetPasswordScreen() {
     }
     setLoading(true);
     try {
-      await apiRequest("POST", "/api/auth/reset-password", { code: code.trim(), newPassword });
+      await apiRequest("POST", "/api/auth/reset-password", {
+        email: email.trim().toLowerCase(),
+        code: code.trim(),
+        newPassword,
+      });
       setDialog({
         title: "Senha redefinida!",
         message: "Sua senha foi alterada com sucesso. Faça login com a nova senha.",
@@ -83,6 +89,20 @@ export default function ResetPasswordScreen() {
           <Text style={[styles.subtitle, { color: Colors.light.textSecondary }]}>
             Digite o código de 6 dígitos recebido por email e escolha sua nova senha.
           </Text>
+
+          <View style={[styles.inputWrapper, { backgroundColor: Colors.light.inputBg, borderColor: Colors.light.border }]}>
+            <Ionicons name="mail-outline" size={20} color={Colors.light.textSecondary} style={styles.inputIcon} />
+            <TextInput
+              style={[styles.input, { color: Colors.light.text }]}
+              placeholder="Email"
+              placeholderTextColor={Colors.light.textSecondary}
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
 
           <View style={[styles.inputWrapper, { backgroundColor: Colors.light.inputBg, borderColor: Colors.light.border }]}>
             <Ionicons name="keypad-outline" size={20} color={Colors.light.textSecondary} style={styles.inputIcon} />
