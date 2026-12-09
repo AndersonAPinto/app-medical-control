@@ -2,7 +2,7 @@
   "expo": {
     "name": "Toma Aí",
     "slug": "medcontrol",
-    "version": "1.4.6",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "medcontrol",
@@ -36,8 +36,12 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.SCHEDULE_EXACT_ALARM",
         "com.android.vending.BILLING",
-        "android.permission.READ_MEDIA_IMAGES",
         "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -48,7 +52,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Para adicionar sua foto de perfil",
-          "cameraPermission": "Para tirar uma foto de perfil"
+          "cameraPermission": "Para tirar uma foto de perfil",
+          "microphonePermission": false
         }
       ],
       [

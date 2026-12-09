@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from "react";
-import { apiRequest, getApiUrl } from "@/lib/query-client";
+import { apiRequest, getApiUrl, queryClient } from "@/lib/query-client";
 import { fetch } from "expo/fetch";
 import { registerForPushNotificationsAsync } from "@/lib/push-notifications";
 
@@ -32,6 +32,7 @@ interface AuthContextValue {
   register: (name: string, email: string, password: string, role: string) => Promise<void>;
   loginWithGoogle: (idToken: string, role?: string) => Promise<void>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
@@ -107,8 +108,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const deleteAccount = async () => {
+    await apiRequest("DELETE", "/api/auth/account");
+    queryClient.clear();
+    setUser(null);
+  };
+
   const value = useMemo(
-    () => ({ user, isLoading, login, register, loginWithGoogle, logout, refreshUser }),
+    () => ({ user, isLoading, login, register, loginWithGoogle, logout, deleteAccount, refreshUser }),
     [user, isLoading]
   );
 

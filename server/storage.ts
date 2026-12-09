@@ -16,7 +16,7 @@ import {
   passwordResetTokens,
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, or, inArray, desc, sql } from "drizzle-orm";
 import ws from "ws";
 import { Pool, neonConfig } from "@neondatabase/serverless";
 
@@ -80,7 +80,7 @@ export interface IStorage {
   createNotification(data: { userId: string; type: string; title: string; message: string; relatedId?: string }): Promise<Notification>;
   getNotificationsByUser(userId: string): Promise<Notification[]>;
   getUnreadCountByUser(userId: string): Promise<number>;
-  markNotificationRead(id: string): Promise<void>;
+  markNotificationRead(id: string, userId: string): Promise<void>;
   markAllNotificationsRead(userId: string): Promise<void>;
   registerPushToken(userId: string, token: string): Promise<PushToken>;
   getPushTokensByUser(userId: string): Promise<PushToken[]>;
@@ -88,9 +88,10 @@ export interface IStorage {
   updateUserAvatar(userId: string, avatarUrl: string | null): Promise<User>;
   updatePassword(userId: string, hashedPassword: string): Promise<void>;
   createPasswordResetCode(userId: string, code: string, expiresAt: Date): Promise<void>;
-  getPasswordResetByCode(code: string): Promise<{ id: string; userId: string; expiresAt: Date } | undefined>;
+  getPasswordResetByUser(userId: string): Promise<{ id: string; userId: string; code: string; expiresAt: Date } | undefined>;
   deletePasswordResetCode(id: string): Promise<void>;
   deleteExpiredPasswordResetCodes(): Promise<void>;
+  deleteAccount(userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -101,7 +102,9 @@ export class DatabaseStorage implements IStorage {
 
   async getUserByEmail(email: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.email, email));
-    return user;
+    if (user) return user;
+    const [other] = await db.select().from(users).where(sql`lower(${users.email}) = lower(${email})`);
+    return other;
   }
 
   async getUserById(id: string): Promise<User | undefined> {
@@ -242,8 +245,8 @@ export class DatabaseStorage implements IStorage {
     return Number(result.count);
   }
 
-  async markNotificationRead(id: string): Promise<void> {
-    await db.update(notifications).set({ read: true }).where(eq(notifications.id, id));
+  async markNotificationRead(id: string, userId: string): Promise<void> {
+    await db.update(notifications).set({ read: true }).where(and(eq(notifications.id, id), eq(notifications.userId, userId)));
   }
 
   async markAllNotificationsRead(userId: string): Promise<void> {
@@ -279,10 +282,10 @@ export class DatabaseStorage implements IStorage {
     await db.insert(passwordResetTokens).values({ userId, code, expiresAt });
   }
 
-  async getPasswordResetByCode(code: string): Promise<{ id: string; userId: string; expiresAt: Date } | undefined> {
-    const [row] = await db.select().from(passwordResetTokens).where(eq(passwordResetTokens.code, code));
+  async getPasswordResetByUser(userId: string): Promise<{ id: string; userId: string; code: string; expiresAt: Date } | undefined> {
+    const [row] = await db.select().from(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
     if (!row) return undefined;
-    return { id: row.id, userId: row.userId, expiresAt: row.expiresAt! };
+    return { id: row.id, userId: row.userId, code: row.code, expiresAt: row.expiresAt! };
   }
 
   async deletePasswordResetCode(id: string): Promise<void> {
@@ -291,6 +294,31 @@ export class DatabaseStorage implements IStorage {
 
   async deleteExpiredPasswordResetCodes(): Promise<void> {
     await db.delete(passwordResetTokens).where(sql`expires_at < now()`);
+  }
+
+  async deleteAccount(userId: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      const ownConnections = or(eq(connections.masterId, userId), eq(connections.dependentId, userId));
+      const meds = await tx.select({ id: medications.id }).from(medications).where(eq(medications.ownerId, userId));
+      const conns = await tx.select({ id: connections.id }).from(connections).where(ownConnections);
+      const relatedIds = [...meds, ...conns].map((row) => row.id);
+
+      // Inclui avisos enviados a familiares que citam remédios desta pessoa.
+      await tx.delete(notifications).where(
+        or(
+          eq(notifications.userId, userId),
+          relatedIds.length > 0 ? inArray(notifications.relatedId, relatedIds) : undefined,
+        ),
+      );
+      await tx.delete(doseSchedules).where(eq(doseSchedules.ownerId, userId));
+      await tx.delete(medications).where(eq(medications.ownerId, userId));
+      await tx.delete(connections).where(ownConnections);
+      await tx.delete(pushTokens).where(eq(pushTokens.userId, userId));
+      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+      await tx.update(users).set({ linkedMasterId: null }).where(eq(users.linkedMasterId, userId));
+      await tx.execute(sql`delete from "session" where sess->>'userId' = ${userId}`);
+      await tx.delete(users).where(eq(users.id, userId));
+    });
   }
 
   async getDependentsForMaster(masterId: string): Promise<User[]> {

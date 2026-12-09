@@ -107,7 +107,17 @@ async function processMedicationCycle(medicationId: string): Promise<void> {
     });
 }
 
-async function runDoseMonitorCycle(): Promise<void> {
+let runningCycle: Promise<void> | null = null;
+
+// Chamadas simultâneas compartilham o mesmo ciclo, para não duplicar avisos.
+export function runDoseMonitorCycle(): Promise<void> {
+    runningCycle ??= checkAllMedications().finally(() => {
+        runningCycle = null;
+    });
+    return runningCycle;
+}
+
+async function checkAllMedications(): Promise<void> {
     const meds = await storage.getAllMedications();
     for (const med of meds) {
         try {
@@ -119,7 +129,8 @@ async function runDoseMonitorCycle(): Promise<void> {
 }
 
 export function startDoseMonitor(): void {
-    if (monitorHandle) return;
+    // Em hospedagem que dorme, quem dispara o ciclo é POST /api/cron/dose-check.
+    if (monitorHandle || process.env.DOSE_MONITOR_MODE === "cron") return;
 
     runDoseMonitorCycle().catch((error) => {
         console.error("Dose monitor initial cycle error:", error);
