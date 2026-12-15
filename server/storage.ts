@@ -67,6 +67,8 @@ export interface IStorage {
   updateMedicationStock(id: string, newStock: number): Promise<void>;
   getSchedulesByOwner(ownerId: string): Promise<DoseSchedule[]>;
   getScheduleById(id: string): Promise<DoseSchedule | undefined>;
+  getLastTakenTimes(): Promise<Map<string, number>>;
+  getSchedulesAtTimes(times: number[]): Promise<DoseSchedule[]>;
   getConfirmedSchedulesByOwner(ownerId: string): Promise<DoseSchedule[]>;
   createSchedule(schedule: Omit<DoseSchedule, "id">): Promise<DoseSchedule>;
   updateScheduleStatus(id: string, status: string, confirmedAt?: number): Promise<void>;
@@ -178,6 +180,20 @@ export class DatabaseStorage implements IStorage {
 
   async getSchedulesByOwner(ownerId: string): Promise<DoseSchedule[]> {
     return db.select().from(doseSchedules).where(eq(doseSchedules.ownerId, ownerId));
+  }
+
+  async getLastTakenTimes(): Promise<Map<string, number>> {
+    const rows = await db
+      .select({ medId: doseSchedules.medId, last: sql<string>`max(${doseSchedules.timeMillis})` })
+      .from(doseSchedules)
+      .where(eq(doseSchedules.status, "TAKEN"))
+      .groupBy(doseSchedules.medId);
+    return new Map(rows.map((row) => [row.medId, Number(row.last)]));
+  }
+
+  async getSchedulesAtTimes(times: number[]): Promise<DoseSchedule[]> {
+    return db.select().from(doseSchedules)
+      .where(and(inArray(doseSchedules.status, ["PENDING", "MISSED"]), inArray(doseSchedules.timeMillis, times)));
   }
 
   async getScheduleById(id: string): Promise<DoseSchedule | undefined> {

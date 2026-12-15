@@ -1,7 +1,10 @@
 {
   "$schema": "https://railway.app/railway.schema.json",
+  "build": {
+    "buildCommand": "npm run server:build"
+  },
   "deploy": {
-    "startCommand": "npm run server:start",
+    "startCommand": "env NODE_ENV=production node server_dist/index.js",
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 120
   }

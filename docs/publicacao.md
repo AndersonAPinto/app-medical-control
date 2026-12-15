@@ -1,33 +1,63 @@
 # Publicação sem custo: o que falta fazer fora do código
 
-Siga na ordem. `<API>` é o endereço que o Render vai gerar.
+Siga na ordem. `<API>` é o endereço da API no Railway.
 
-## 1. API no Render (grátis)
+## 1. API no Railway (plano Free)
 
-1. Em render.com, crie um **Blueprint** apontando para este repositório (usa o `render.yaml`).
-2. Preencha as variáveis pedidas. `DATABASE_URL` é a do Neon e `GOOGLE_CLIENT_ID` é o client **Web**.
-3. Confira `<API>/api/health`, `<API>/privacy` e `<API>/delete-account`.
+1. Faça o merge das correções na `main` **antes** de religar o serviço.
+2. Abra o projeto antigo em railway.com. Se o teste gratuito acabou, escolha o plano **Free** e faça um redeploy.
+3. Em **Variables**, preencha:
 
-O banco não precisa de mudança de esquema para esta versão.
+   | Variável | Valor |
+   | --- | --- |
+   | `NODE_ENV` | `production` |
+   | `DOSE_MONITOR_MODE` | `cron` |
+   | `DATABASE_URL` | a connection string do Neon |
+   | `SESSION_SECRET` e `CRON_SECRET` | dois segredos diferentes, gerados com `openssl rand -hex 32` |
+   | `GOOGLE_CLIENT_ID` | o client **Web** |
+   | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | recuperação de senha |
+   | `REVENUECAT_SECRET_API_KEY`, `REVENUECAT_WEBHOOK_SECRET` | só se for vender o Premium |
+
+4. Confira `<API>/api/health`, `<API>/privacy` e `<API>/delete-account`.
+
+O plano Free dá US$ 5 de uso por mês, 1 projeto, até 3 serviços de 0,5 GB. A API usa cerca de
+100 MB, algo perto de US$ 1 por mês. Quando o crédito acaba, o serviço para até o mês seguinte.
 
 ## 2. Agendador (cron-job.org, grátis)
 
-Crie dois jobs:
+O plano Free do Railway não tem cron. Crie dois jobs:
 
 | Job | Chamada | Intervalo | Para quê |
 | --- | --- | --- | --- |
-| Manter acordado | `GET <API>/api/health` | 10 min | O Render dorme após 15 min parado. Não usa o banco. |
+| Manter acordado | `GET <API>/api/health` | 5 min | O serviço dorme após 5 a 10 min parado, e a primeira chamada depois disso pode falhar com 502. Não usa o banco. |
 | Verificar doses | `POST <API>/api/cron/dose-check` com o header `Authorization: Bearer <CRON_SECRET>` | 15 min | Gera os avisos de dose. |
 
-Os 15 minutos são para o Neon conseguir dormir entre as verificações e caber no plano grátis.
+Os 15 minutos são para o Neon conseguir dormir entre as verificações.
 Os lembretes agendados no próprio celular não dependem disso.
 
-O Render dá 750 horas grátis por mês, o que cobre **um** serviço ligado o tempo todo.
+## 3. Endereço no app
 
-## 3. Endereço novo no app
+Se o projeto mantiver `app-medical-control-production.up.railway.app`, não há nada a mudar e as
+versões já instaladas voltam a funcionar (menos a redefinição de senha, que mudou). Se o endereço
+for outro, atualize `EXPO_PUBLIC_API_URL` nos perfis `preview` e `production` do `eas.json`.
 
-Em `eas.json`, troque `EXPO_PUBLIC_API_URL` nos perfis `preview` e `production` por `<API>`.
-Versões antigas já instaladas continuam apontando para o Railway e precisam ser atualizadas.
+## Banco de dados e índices
+
+O banco continua no Neon. Esta versão acrescenta índices; aplique uma vez:
+
+```bash
+DATABASE_URL="sua-connection-string" npm run db:push
+```
+
+## Quando crescer
+
+| Sinal | O que fazer | Custo aproximado |
+| --- | --- | --- |
+| Neon perto de 100 CU-horas no mês (olhe o painel) | Plano Launch, cobrado por uso | US$ 0,106 por CU-hora; até uns US$ 20/mês ligado o tempo todo |
+| Crédito do Railway acabando ou memória perto de 0,5 GB | Plano Hobby | US$ 5/mês, sempre ligado e com cron próprio |
+
+O primeiro limite a aparecer tende a ser o do Neon: 100 CU-horas equivalem a cerca de 13 horas
+por dia de banco acordado. Sem crédito, o banco fica suspenso até o mês seguinte.
 
 ## 4. Login com Google
 

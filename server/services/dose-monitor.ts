@@ -1,3 +1,4 @@
+import type { DoseSchedule, Medication } from "@shared/schema";
 import { storage } from "../storage";
 import { sendPushToUsers } from "./push";
 
@@ -30,26 +31,13 @@ async function getMastersAndControllersForDependent(dependentId: string): Promis
     return Array.from(recipients);
 }
 
-async function processMedicationCycle(medicationId: string): Promise<void> {
-    const medication = await storage.getMedicationById(medicationId);
-    if (!medication) return;
-
-    const schedules = await storage.getSchedulesByOwner(medication.ownerId);
-    const medSchedules = schedules
-        .filter((schedule) => schedule.medId === medication.id)
-        .sort((a, b) => b.timeMillis - a.timeMillis);
-
-    const lastTaken = medSchedules.find((schedule) => schedule.status === "TAKEN");
-    if (!lastTaken) return;
-
-    const now = Date.now();
-    const dueTime = getDueTime(lastTaken.timeMillis, medication.intervalInHours);
-    if (dueTime > now) return;
-
-    const duePending = medSchedules.find((schedule) => schedule.status === "PENDING" && schedule.timeMillis === dueTime);
-    const dueMissed = medSchedules.find((schedule) => schedule.status === "MISSED" && schedule.timeMillis === dueTime);
-
-    if (!duePending && !dueMissed) {
+async function processDueMedication(
+    medication: Medication,
+    dueTime: number,
+    duePending: DoseSchedule | undefined,
+    alreadyMissed: boolean,
+): Promise<void> {
+    if (!duePending && !alreadyMissed) {
         await storage.createSchedule({
             medId: medication.id,
             timeMillis: dueTime,
@@ -75,8 +63,7 @@ async function processMedicationCycle(medicationId: string): Promise<void> {
     }
 
     if (!duePending) return;
-    if (now < dueTime + MISSED_GRACE_MS) return;
-
+    if (Date.now() < dueTime + MISSED_GRACE_MS) return;
     await storage.updateScheduleStatus(duePending.id, "MISSED");
 
     const dependent = await storage.getUserById(medication.ownerId);
@@ -117,13 +104,38 @@ export function runDoseMonitorCycle(): Promise<void> {
     return runningCycle;
 }
 
+// Poucas consultas por ciclo, qualquer que seja o número de remédios: o histórico
+// não é carregado, para caber nos limites de hospedagem e banco gratuitos.
 async function checkAllMedications(): Promise<void> {
-    const meds = await storage.getAllMedications();
-    for (const med of meds) {
+    const [meds, lastTaken] = await Promise.all([
+        storage.getAllMedications(),
+        storage.getLastTakenTimes(),
+    ]);
+
+    const now = Date.now();
+    const due = meds.flatMap((medication) => {
+        const last = lastTaken.get(medication.id);
+        if (last === undefined) return [];
+        const dueTime = getDueTime(last, medication.intervalInHours);
+        return dueTime > now ? [] : [{ medication, dueTime }];
+    });
+    if (due.length === 0) return;
+
+    const open = await storage.getSchedulesAtTimes(due.map((item) => item.dueTime));
+
+    for (const { medication, dueTime } of due) {
+        const matches = open.filter(
+            (schedule) => schedule.medId === medication.id && schedule.timeMillis === dueTime,
+        );
         try {
-            await processMedicationCycle(med.id);
+            await processDueMedication(
+                medication,
+                dueTime,
+                matches.find((schedule) => schedule.status === "PENDING"),
+                matches.some((schedule) => schedule.status === "MISSED"),
+            );
         } catch (error) {
-            console.error("Dose monitor medication cycle error:", med.id, error);
+            console.error("Dose monitor medication cycle error:", medication.id, error);
         }
     }
 }
