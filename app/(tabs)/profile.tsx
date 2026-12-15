@@ -29,7 +29,7 @@ const ROLES = [
 ] as const;
 
 export default function ProfileScreen() {
-  const { user, logout, refreshUser } = useAuth();
+  const { user, logout, deleteAccount, refreshUser } = useAuth();
   const { theme, setTheme, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const colors = isDark ? Colors.dark : Colors.light;
@@ -66,6 +66,38 @@ export default function ProfileScreen() {
         await logout();
         setDialog(null);
         router.replace("/login");
+      },
+    });
+  };
+
+  const handleDeleteAccount = () => {
+    setDialog({
+      title: "Excluir conta",
+      message:
+        "Sua conta, medicamentos, histórico e conexões serão apagados e não poderão ser recuperados. Se você tem assinatura ativa, cancele-a também no Google Play.",
+      icon: "trash-outline",
+      iconColor: colors.danger,
+      confirmLabel: "Excluir",
+      cancelLabel: "Cancelar",
+      confirmColor: colors.danger,
+      onConfirm: async () => {
+        setDialog((prev) => (prev ? { ...prev, loading: true } : prev));
+        try {
+          await deleteAccount();
+          setDialog(null);
+          router.replace("/login");
+        } catch (e: any) {
+          setDialog({
+            title: "Não foi possível excluir",
+            message: e.message || "Tente novamente em alguns minutos.",
+            icon: "alert-circle",
+            iconColor: colors.danger,
+            confirmLabel: "OK",
+            confirmColor: colors.danger,
+            singleAction: true,
+            onConfirm: () => setDialog(null),
+          });
+        }
       },
     });
   };
@@ -285,6 +317,10 @@ export default function ProfileScreen() {
         >
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={[styles.logoutText, { color: colors.danger }]}>Sair da conta</Text>
+        </Pressable>
+
+        <Pressable style={styles.deleteAccountBtn} onPress={handleDeleteAccount}>
+          <Text style={[styles.deleteAccountText, { color: colors.textSecondary }]}>Excluir minha conta</Text>
         </Pressable>
       </ScrollView>
 
@@ -520,6 +556,16 @@ const styles = StyleSheet.create({
     padding: 14,
     marginTop: 32,
     gap: 8,
+  },
+  deleteAccountBtn: {
+    alignItems: "center",
+    padding: 14,
+    marginTop: 8,
+  },
+  deleteAccountText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    textDecorationLine: "underline",
   },
   logoutBtnPressed: {
     opacity: 0.8,

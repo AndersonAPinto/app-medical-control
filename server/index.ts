@@ -230,6 +230,15 @@ function configureExpoAndLanding(app: express.Application) {
   log("Expo routing: Checking expo-platform header on / and /manifest");
 }
 
+// Links exigidos pela Google Play: política de privacidade e exclusão de conta.
+function servePublicPages(app: express.Application) {
+  for (const page of ["privacy", "delete-account"]) {
+    app.get(`/${page}`, (_req, res) => {
+      res.sendFile(path.resolve(process.cwd(), "server", "templates", `${page}.html`));
+    });
+  }
+}
+
 function setupErrorHandler(app: express.Application) {
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     const error = err as {
@@ -259,6 +268,7 @@ function setupErrorHandler(app: express.Application) {
     res.status(200).json({ status: "ok" });
   });
 
+  servePublicPages(app);
   configureExpoAndLanding(app);
 
   const server = await registerRoutes(app);

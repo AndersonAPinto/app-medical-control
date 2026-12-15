@@ -46,11 +46,6 @@ export default function AvatarPicker({ avatarUrl, name, onUpload }: AvatarPicker
       }
       result = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.8 });
     } else {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert("Permissão necessária", "Permita o acesso à galeria nas configurações do dispositivo.");
-        return;
-      }
       result = await ImagePicker.launchImageLibraryAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.8, mediaTypes: "images" });
     }
 

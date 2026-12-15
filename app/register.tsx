@@ -41,9 +41,16 @@ export default function RegisterScreen() {
   };
 
   async function handleGoogleLogin() {
-    const idToken = await signInWithGoogle();
-    if (idToken) {
+    setGoogleLoading(true);
+    try {
+      const idToken = await signInWithGoogle();
+      if (!idToken) return;
       await loginWithGoogle(idToken, role);
+      router.replace("/(tabs)");
+    } catch (err: any) {
+      showError(err.message || "Falha ao cadastrar com Google");
+    } finally {
+      setGoogleLoading(false);
     }
   }
 

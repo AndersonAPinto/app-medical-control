@@ -43,10 +43,14 @@ export default function ForgotPasswordScreen() {
     }
   };
 
+  const goToReset = () => {
+    router.push({ pathname: "/reset-password", params: { email: email.trim().toLowerCase() } });
+  };
+
   const handleDialogConfirm = () => {
     if (dialog?.success) {
       setDialog(null);
-      router.push("/reset-password");
+      goToReset();
     } else {
       setDialog(null);
     }
@@ -104,7 +108,7 @@ export default function ForgotPasswordScreen() {
             )}
           </Pressable>
 
-          <Pressable style={styles.codeLink} onPress={() => router.push("/reset-password")}>
+          <Pressable style={styles.codeLink} onPress={goToReset}>
             <Text style={[styles.codeLinkText, { color: Colors.light.tint }]}>Já tenho um código</Text>
           </Pressable>
         </ScrollView>

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, bigint, timestamp, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, bigint, timestamp, boolean, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -40,7 +40,9 @@ export const medications = pgTable("medications", {
   intervalInHours: integer("interval_in_hours").notNull().default(8),
   ownerId: text("owner_id").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
-});
+}, (t) => [
+  index("medications_owner_idx").on(t.ownerId),
+]);
 
 export const doseSchedules = pgTable("dose_schedules", {
   id: varchar("id")
@@ -51,7 +53,11 @@ export const doseSchedules = pgTable("dose_schedules", {
   status: text("status").notNull().default("PENDING"),
   confirmedAt: bigint("confirmed_at", { mode: "number" }),
   ownerId: text("owner_id").notNull(),
-});
+}, (t) => [
+  index("dose_schedules_owner_idx").on(t.ownerId),
+  index("dose_schedules_status_med_time_idx").on(t.status, t.medId, t.timeMillis),
+  index("dose_schedules_time_idx").on(t.timeMillis),
+]);
 
 export const connections = pgTable("connections", {
   id: varchar("id")
@@ -61,7 +67,10 @@ export const connections = pgTable("connections", {
   dependentId: text("dependent_id").notNull(),
   status: text("status").notNull().default("PENDING"),
   createdAt: timestamp("created_at").defaultNow(),
-});
+}, (t) => [
+  index("connections_master_idx").on(t.masterId),
+  index("connections_dependent_idx").on(t.dependentId),
+]);
 
 export const notifications = pgTable("notifications", {
   id: varchar("id")
@@ -74,7 +83,9 @@ export const notifications = pgTable("notifications", {
   read: boolean("read").notNull().default(false),
   relatedId: text("related_id"),
   createdAt: timestamp("created_at").defaultNow(),
-});
+}, (t) => [
+  index("notifications_user_idx").on(t.userId, t.createdAt),
+]);
 
 export const pushTokens = pgTable("push_tokens", {
   id: varchar("id")
@@ -83,7 +94,9 @@ export const pushTokens = pgTable("push_tokens", {
   userId: text("user_id").notNull(),
   token: text("token").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
-});
+}, (t) => [
+  index("push_tokens_user_idx").on(t.userId),
+]);
 
 export const passwordResetTokens = pgTable("password_reset_tokens", {
   id: varchar("id")
