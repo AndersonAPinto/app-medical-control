@@ -20,6 +20,19 @@ Siga na ordem. `<API>` é o endereço da API no Railway.
 
 4. Confira `<API>/api/health`, `<API>/privacy` e `<API>/delete-account`.
 
+A configuração do serviço fica no painel, em **Settings** (o Railway deixa de ler `railway.json`
+em 2027):
+
+| Campo | Valor |
+| --- | --- |
+| Custom Build Command | `npm run server:build` |
+| Custom Start Command | `env NODE_ENV=production node server_dist/index.js` |
+| Healthcheck Path | `/api/health` |
+| Healthcheck Timeout | `120` |
+| Serverless | ligado |
+
+Sem o comando de início, o Railway rodaria `npm start`, que abre o Expo e não a API.
+
 O plano Free dá US$ 5 de uso por mês, 1 projeto, até 3 serviços de 0,5 GB. A API usa cerca de
 100 MB, algo perto de US$ 1 por mês. Quando o crédito acaba, o serviço para até o mês seguinte.
 
