@@ -46,3 +46,6 @@ yarn-error.*
 # Build do servidor e estado local do Replit
 server_dist/
 .local/
+
+# Config Firebase (FCM). Não vai para o git; o EAS recebe via .easignore
+google-services.json
