@@ -1,0 +1,50 @@
+# O EAS usa este arquivo no lugar do .gitignore, para enviar o google-services.json ao build.
+# Mantenha em sincronia com o .gitignore, sem a linha do google-services.json.
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+ios/
+android/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+.vercel
+
+.env
+
+# Claude Code
+.claude/
+
+# Build do servidor e estado local do Replit
+server_dist/
+.local/
