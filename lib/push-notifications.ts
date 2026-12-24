@@ -1,4 +1,5 @@
 import Constants from "expo-constants";
+import { apiRequest } from "@/lib/query-client";
 
 // expo-notifications is not supported in Expo Go on SDK 53+
 // Only load when running in a development build or production
@@ -124,4 +125,19 @@ export async function clearAllNotifications(): Promise<void> {
         Notifications.dismissAllNotificationsAsync(),
         Notifications.setBadgeCountAsync(0),
     ]);
+}
+
+/** Reagenda o lembrete após uma dose, com o nome e o intervalo do próprio remédio. */
+export async function rescheduleAfterDose(medicationId: string): Promise<void> {
+    const takenAt = Date.now();
+    await cancelMedicationNotifications(medicationId);
+
+    try {
+        const res = await apiRequest("GET", `/api/medications/${medicationId}`);
+        const med: { name: string; intervalInHours: number } = await res.json();
+        await scheduleNextDoseNotification(medicationId, med.name, takenAt + med.intervalInHours * 60 * 60 * 1000);
+    } catch (error) {
+        // Sem os dados do remédio, melhor não agendar um horário errado: o push do servidor cobre.
+        console.error("Failed to reschedule reminder:", error);
+    }
 }
