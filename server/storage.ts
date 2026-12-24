@@ -17,7 +17,7 @@ import {
   emailVerificationCodes,
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
-import { eq, and, or, inArray, desc, sql, gt, lt } from "drizzle-orm";
+import { eq, and, or, inArray, desc, sql, gt, lt, ne } from "drizzle-orm";
 import ws from "ws";
 import { Pool, neonConfig } from "@neondatabase/serverless";
 
@@ -293,6 +293,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async registerPushToken(userId: string, token: string): Promise<PushToken> {
+    // O token identifica o aparelho: quem entrou por último é o único que recebe nele.
+    await db.delete(pushTokens).where(and(eq(pushTokens.token, token), ne(pushTokens.userId, userId)));
     const [existing] = await db.select().from(pushTokens).where(and(eq(pushTokens.userId, userId), eq(pushTokens.token, token)));
     if (existing) return existing;
     const [created] = await db.insert(pushTokens).values({ userId, token }).returning();

@@ -1,7 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from "react";
-import { apiRequest, getApiUrl, queryClient } from "@/lib/query-client";
+import { apiRequest, getApiUrl } from "@/lib/query-client";
 import { fetch } from "expo/fetch";
 import { registerForPushNotificationsAsync } from "@/lib/push-notifications";
+import {
+  cancelPendingLogout,
+  clearDeviceData,
+  hasPendingLogout,
+  rememberPushToken,
+  requestServerLogout,
+  restoreReminders,
+} from "@/lib/session-cleanup";
 
 interface UserProfile {
   id: string;
@@ -44,6 +52,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = async () => {
     try {
+      // Saída feita sem internet: conclui no servidor e não restaura a conta.
+      if (await hasPendingLogout()) {
+        await requestServerLogout();
+        setUser(null);
+        return;
+      }
       const baseUrl = getApiUrl();
       const url = new URL("/api/auth/me", baseUrl);
       const res = await fetch(url.toString(), { credentials: "include" });
@@ -72,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!token || cancelled) return;
 
       try {
+        await rememberPushToken(token);
         await apiRequest("POST", "/api/push-tokens", { token });
       } catch (error) {
         console.error("Failed to register push token:", error);
@@ -85,33 +100,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user?.id]);
 
-  const login = async (email: string, password: string) => {
-    const res = await apiRequest("POST", "/api/auth/login", { email, password });
+  const startSession = async (res: Awaited<ReturnType<typeof apiRequest>>) => {
     const data = await res.json();
+    await cancelPendingLogout();
     setUser(data);
+    void restoreReminders();
+  };
+
+  const login = async (email: string, password: string) => {
+    await startSession(await apiRequest("POST", "/api/auth/login", { email, password }));
   };
 
   const register = async (name: string, email: string, password: string, role: string) => {
-    const res = await apiRequest("POST", "/api/auth/register", { name, email, password, role });
-    const data = await res.json();
-    setUser(data);
+    await startSession(await apiRequest("POST", "/api/auth/register", { name, email, password, role }));
   };
 
   const loginWithGoogle = async (idToken: string, role?: string) => {
-    const res = await apiRequest("POST", "/api/auth/google", { idToken, role });
-    const data = await res.json();
-    setUser(data);
+    await startSession(await apiRequest("POST", "/api/auth/google", { idToken, role }));
   };
 
   const logout = async () => {
-    await apiRequest("POST", "/api/auth/logout");
+    await requestServerLogout();
     setUser(null);
+    await clearDeviceData();
   };
 
   const deleteAccount = async () => {
     await apiRequest("DELETE", "/api/auth/account");
-    queryClient.clear();
     setUser(null);
+    await clearDeviceData();
   };
 
   const value = useMemo(
