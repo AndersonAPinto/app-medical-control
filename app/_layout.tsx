@@ -58,6 +58,17 @@ function RootLayoutNav() {
           headerTitleStyle: { color: colors.text },
         }}
       />
+      <Stack.Screen
+        name="verify-email"
+        options={{
+          presentation: "modal",
+          headerShown: true,
+          headerTitle: "Confirmar E-mail",
+          headerTintColor: colors.tint,
+          headerStyle: { backgroundColor: colors.surface },
+          headerTitleStyle: { color: colors.text },
+        }}
+      />
       <Stack.Screen name="onboarding" />
       <Stack.Screen name="connections" />
       <Stack.Screen name="dependent-detail" />
