@@ -713,11 +713,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // Hora da última dose já tomada antes do cadastro (opcional). Vira uma dose
+      // TAKEN no histórico, e a próxima dose passa a ser calculada a partir dela.
+      const rawLastDose = req.body?.lastDoseAt;
+      let lastDoseAt: number | null = null;
+      if (rawLastDose !== undefined && rawLastDose !== null) {
+        const now = Date.now();
+        const oneDay = 24 * 60 * 60 * 1000;
+        if (
+          typeof rawLastDose !== "number" ||
+          !Number.isFinite(rawLastDose) ||
+          rawLastDose > now + 60 * 1000 ||
+          rawLastDose < now - 2 * oneDay
+        ) {
+          return res.status(400).json({ message: "Horário da última dose inválido" });
+        }
+        lastDoseAt = Math.min(Math.round(rawLastDose), now);
+      }
+
       const med = await storage.createMedication({
         ...parsed.data,
         ownerId: req.session.userId!,
       });
-      res.status(201).json(med);
+
+      if (lastDoseAt !== null) {
+        await storage.createSchedule({
+          medId: med.id,
+          timeMillis: lastDoseAt,
+          status: "TAKEN",
+          confirmedAt: lastDoseAt,
+          ownerId: req.session.userId!,
+        });
+      }
+      res.status(201).json({ ...med, lastDoseAt });
     } catch (error) {
       console.error("Create medication error:", error);
       res.status(500).json({ message: "Server error" });
