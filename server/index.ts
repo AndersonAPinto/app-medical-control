@@ -86,8 +86,6 @@ function setupBodyParsing(app: express.Application) {
       },
     }),
   );
-
-  app.use(express.urlencoded({ extended: false }));
 }
 
 function setupRequestLogging(app: express.Application) {

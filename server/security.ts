@@ -1,10 +1,15 @@
 import type { Request } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export function safeEqual(a: string, b: string): boolean {
   const digest = (value: string) => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(a), digest(b));
+}
+
+/** O código curto não vai para o banco: sem o segredo do servidor, o hash não é reversível. */
+export function hashEmailCode(userId: string, code: string, secret: string): string {
+  return createHmac("sha256", secret).update(`${userId}:${code}`).digest("hex");
 }
 
 export function bearerToken(req: Request): string {
@@ -57,4 +62,16 @@ export const resetPasswordLimiter = limiter({
   limit: 5,
   key: (req) => emailOf(req) || ipOf(req),
   skipSuccessfulRequests: true,
+});
+
+export const emailCodeLimiter = limiter({
+  windowMinutes: 60,
+  limit: 5,
+  key: (req) => req.session.userId ?? ipOf(req),
+});
+
+export const verifyEmailLimiter = limiter({
+  windowMinutes: 15,
+  limit: 15,
+  key: (req) => req.session.userId ?? ipOf(req),
 });

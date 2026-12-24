@@ -10,22 +10,29 @@ import {
   updateMedicationSchema,
   insertConnectionSchema,
   googleAuthSchema,
+  requestEmailCodeSchema,
+  verifyEmailSchema,
+  type User,
 } from "@shared/schema";
 import { OAuth2Client } from "google-auth-library";
 import bcrypt from "bcryptjs";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { sendPushToUsers } from "./services/push";
+import { sendCodeEmail } from "./services/email";
 import { fetchSubscription } from "./services/revenuecat";
 import { runDoseMonitorCycle } from "./services/dose-monitor";
 import { randomInt } from "node:crypto";
 import {
   bearerToken,
+  emailCodeLimiter,
   forgotPasswordLimiter,
+  hashEmailCode,
   loginLimiter,
   resetPasswordLimiter,
   safeEqual,
   signupLimiter,
+  verifyEmailLimiter,
 } from "./security";
 
 declare module "express-session" {
@@ -39,6 +46,56 @@ function requireAuth(req: Request, res: Response, next: () => void) {
     return res.status(401).json({ message: "Not authenticated" });
   }
   next();
+}
+
+const SESSION_SECRET = process.env.SESSION_SECRET || "medcontrol-secret-key";
+const EMAIL_CODE_TTL_MS = 30 * 60 * 1000;
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
+
+/** Cria uma sessão nova a cada login, para não herdar um ID conhecido por terceiros. */
+function startSession(req: Request, userId: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate((error) => {
+      if (error) return reject(error);
+      req.session.userId = userId;
+      req.session.save((saveError) => (saveError ? reject(saveError) : resolve()));
+    });
+  });
+}
+
+async function sendEmailVerification(user: User, email: string): Promise<boolean> {
+  const code = String(randomInt(100000, 1000000));
+  await storage.saveEmailCode(
+    user.id,
+    email,
+    hashEmailCode(user.id, code, SESSION_SECRET),
+    new Date(Date.now() + EMAIL_CODE_TTL_MS),
+  );
+  return sendCodeEmail({
+    to: email,
+    name: user.name,
+    subject: "Confirme seu e-mail - Toma Aí",
+    instruction: "Use o código abaixo no aplicativo para confirmar este e-mail. Ele expira em 30 minutos.",
+    code,
+  });
+}
+
+/**
+ * Conexões dão acesso a dados de saúde. Fica desligado até que o envio de e-mails
+ * esteja confirmado e a tela de confirmação esteja nos aparelhos.
+ */
+function mustVerifyEmail(user: User): boolean {
+  return process.env.REQUIRE_VERIFIED_EMAIL === "true" && !user.emailVerifiedAt;
+}
+
+const VERIFY_EMAIL_RESPONSE = {
+  message: "Confirme seu e-mail em Perfil para usar as conexões.",
+  requiresEmailVerification: true,
+};
+
+function isUniqueViolation(error: unknown): boolean {
+  const { code, cause } = (error ?? {}) as { code?: string; cause?: { code?: string } };
+  return code === "23505" || cause?.code === "23505";
 }
 
 const REVENUECAT_ENTITLEMENT_ID = process.env.REVENUECAT_ENTITLEMENT_ID || "premium";
@@ -155,7 +212,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // O padrão (15 min) acordaria o banco gratuito sem necessidade.
         pruneSessionInterval: 6 * 60 * 60,
       }),
-      secret: process.env.SESSION_SECRET || "medcontrol-secret-key",
+      secret: SESSION_SECRET,
       name: "toma.sid",
       proxy: isProduction,
       resave: false,
@@ -164,7 +221,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         secure: isProduction,
         httpOnly: true,
         maxAge: 30 * 24 * 60 * 60 * 1000,
-        sameSite: isProduction ? "none" : "lax",
+        sameSite: "lax",
       },
     })
   );
@@ -193,13 +250,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
       }
 
-      const existing = await storage.getUserByEmail(parsed.data.email!);
+      const existing = await storage.getUserByEmail(parsed.data.email);
       if (existing) {
         return res.status(409).json({ message: "Email already registered" });
-      }
-
-      if (!parsed.data.password) {
-        return res.status(400).json({ message: "Password is required" });
       }
 
       const hashedPassword = await bcrypt.hash(parsed.data.password, 10);
@@ -208,10 +261,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         password: hashedPassword,
       });
 
-      req.session.userId = user.id;
+      await startSession(req, user.id);
       const { password: _, ...safeUser } = user;
       res.status(201).json(safeUser);
+
+      // A conta já existe: uma falha aqui não pode virar erro de cadastro.
+      sendEmailVerification(user, user.email).catch((error) =>
+        console.error("Verification email error:", error),
+      );
     } catch (error) {
+      if (isUniqueViolation(error)) {
+        return res.status(409).json({ message: "Email already registered" });
+      }
       console.error("Register error:", error);
       res.status(500).json({ message: "Server error" });
     }
@@ -238,7 +299,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
-      req.session.userId = user.id;
+      await startSession(req, user.id);
       const { password: _, ...safeUser } = user;
       res.json(safeUser);
     } catch (error) {
@@ -301,27 +362,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Google email not verified" });
       }
 
-      let user = await storage.getUserByGoogleId(googleId!);
+      const byEmail = await storage.getUserByEmail(email);
+      const byGoogle = await storage.getUserByGoogleId(googleId);
+      // Um googleId em conta não verificada pode ter sido informado por terceiros;
+      // nesse caso, vale a conta que tem o e-mail comprovado pelo token.
+      let user = byGoogle?.emailVerifiedAt ? byGoogle : (byEmail ?? byGoogle);
 
       if (!user) {
-        user = await storage.getUserByEmail(email);
-        if (user) {
-          const patch: { googleId: string; avatarUrl?: string } = { googleId: googleId! };
-          if (!user.avatarUrl && picture) patch.avatarUrl = picture;
-          user = await storage.updateUser(user.id, patch);
-        } else {
-          const role = parsed.data.role || "MASTER";
-          user = await storage.createUser({
-            name: name || email.split("@")[0],
-            email,
-            googleId: googleId!,
-            avatarUrl: picture ?? null,
-            role,
-          });
+        user = await storage.createUser({
+          name: name || email.split("@")[0],
+          email,
+          googleId,
+          avatarUrl: picture ?? null,
+          role: parsed.data.role || "MASTER",
+          emailVerifiedAt: new Date(),
+        });
+      } else {
+        if (byGoogle && byGoogle.id !== user.id) {
+          await storage.updateUser(byGoogle.id, { googleId: null });
+        }
+        const avatarUrl = user.avatarUrl ?? picture ?? null;
+        if (!user.emailVerifiedAt) {
+          user = await storage.claimAccountWithGoogle(user.id, { googleId, email, avatarUrl });
+        } else if (user.googleId !== googleId) {
+          user = await storage.linkGoogle(user.id, googleId, avatarUrl);
         }
       }
 
-      req.session.userId = user.id;
+      await startSession(req, user.id);
       const { password: _, ...safeUser } = user;
       res.json(safeUser);
     } catch (error) {
@@ -349,18 +417,78 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid data" });
       }
 
-      if (parsed.data.email) {
-        const existing = await storage.getUserByEmail(parsed.data.email);
-        if (existing && existing.id !== req.session.userId) {
-          return res.status(409).json({ message: "Email already in use" });
-        }
+      const user = await storage.getUserById(req.session.userId!);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      const { name, email } = parsed.data;
+      if (email && email !== user.email.toLowerCase()) {
+        return res.status(409).json({
+          message: "Para trocar o e-mail, atualize o aplicativo e confirme o novo endereço.",
+        });
       }
 
-      const updated = await storage.updateUser(req.session.userId!, parsed.data);
+      const updated = name ? await storage.updateUser(user.id, { name }) : user;
       const { password: _, ...safeUser } = updated;
       res.json(safeUser);
     } catch (error) {
       console.error("Update profile error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
+  // Envia um código para confirmar o e-mail atual ou um novo endereço.
+  app.post("/api/auth/email/code", requireAuth, emailCodeLimiter, async (req: Request, res: Response) => {
+    try {
+      const parsed = requestEmailCodeSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: "E-mail inválido" });
+      }
+      const user = await storage.getUserById(req.session.userId!);
+      if (!user) return res.status(401).json({ message: "User not found" });
+
+      const email = parsed.data.email ?? user.email;
+      const sameEmail = email.toLowerCase() === user.email.toLowerCase();
+      if (sameEmail && user.emailVerifiedAt) {
+        return res.status(400).json({ message: "Este e-mail já está confirmado." });
+      }
+      if (!sameEmail && (await storage.getUserByEmail(email))) {
+        return res.status(409).json({ message: "Este e-mail já está em uso." });
+      }
+
+      const sent = await sendEmailVerification(user, email);
+      if (!sent && process.env.NODE_ENV === "production") {
+        return res.status(502).json({ message: "Não foi possível enviar o código agora." });
+      }
+      res.json({ message: "Código enviado", email });
+    } catch (error) {
+      console.error("Email code error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
+  app.post("/api/auth/email/verify", requireAuth, verifyEmailLimiter, async (req: Request, res: Response) => {
+    try {
+      const parsed = verifyEmailSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Digite o código de 6 dígitos." });
+      }
+      const userId = req.session.userId!;
+      const pending = await storage.useEmailCodeAttempt(userId, EMAIL_CODE_MAX_ATTEMPTS);
+      if (!pending || !safeEqual(pending.codeHash, hashEmailCode(userId, parsed.data.code, SESSION_SECRET))) {
+        return res.status(400).json({ message: "Código inválido ou expirado. Peça um novo se necessário." });
+      }
+      const owner = await storage.getUserByEmail(pending.email);
+      if (owner && owner.id !== userId) {
+        return res.status(409).json({ message: "Este e-mail já está em uso." });
+      }
+      const updated = await storage.confirmEmail(userId, pending.email);
+      const { password: _, ...safeUser } = updated;
+      res.json(safeUser);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return res.status(409).json({ message: "Este e-mail já está em uso." });
+      }
+      console.error("Verify email error:", error);
       res.status(500).json({ message: "Server error" });
     }
   });
@@ -423,22 +551,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
       await storage.createPasswordResetCode(user.id, code, expiresAt);
 
-      const resendKey = process.env.RESEND_API_KEY;
-      const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@tomaai.app";
-      if (resendKey) {
-        await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${resendKey}` },
-          body: JSON.stringify({
-            from: fromEmail,
-            to: user.email,
-            subject: "Código para redefinir sua senha - Toma Aí",
-            html: `<p>Olá, <b>${user.name}</b>!</p><p>Use o código abaixo para redefinir sua senha. Ele expira em 1 hora.</p><h2 style="letter-spacing:8px;font-size:36px;">${code}</h2><p>Se não foi você, ignore este email.</p>`,
-          }),
-        });
-      } else {
-        console.log(`[ForgotPassword] Código para ${user.email}: ${code}`);
-      }
+      await sendCodeEmail({
+        to: user.email,
+        name: user.name,
+        subject: "Código para redefinir sua senha - Toma Aí",
+        instruction: "Use o código abaixo para redefinir sua senha. Ele expira em 1 hora.",
+        code,
+      });
 
       res.json({ message: "Se o email existir, um código será enviado." });
     } catch (error) {
@@ -463,8 +582,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Código expirado" });
       }
       const hashed = await bcrypt.hash(newPassword, 10);
-      await storage.updatePassword(record.userId, hashed);
-      await storage.deletePasswordResetCode(record.id);
+      await storage.resetPassword(record.userId, hashed);
       res.json({ message: "Senha redefinida com sucesso" });
     } catch (error) {
       console.error("Reset password error:", error);
@@ -1031,6 +1149,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid data" });
       }
 
+      if (mustVerifyEmail(user)) {
+        return res.status(403).json(VERIFY_EMAIL_RESPONSE);
+      }
+
       let target = await storage.getUserById(parsed.data.targetId);
       if (!target) {
         target = await storage.getUserByEmail(parsed.data.targetId);
@@ -1098,6 +1220,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/connections/:id/accept", requireAuth, async (req: Request, res: Response) => {
     try {
+      const user = await storage.getUserById(req.session.userId!);
+      if (!user) return res.status(401).json({ message: "User not found" });
+      if (mustVerifyEmail(user)) {
+        return res.status(403).json(VERIFY_EMAIL_RESPONSE);
+      }
+
       const conns = await storage.getConnectionsByDependent(req.session.userId!);
       const conn = conns.find(c => c.id === req.params.id);
       if (!conn) {

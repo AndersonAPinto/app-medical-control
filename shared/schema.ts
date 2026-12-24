@@ -26,6 +26,7 @@ export const users = pgTable("users", {
   subscriptionLastEventAt: timestamp("subscription_last_event_at"),
   linkedMasterId: text("linked_master_id"),
   avatarUrl: text("avatar_url"),
+  emailVerifiedAt: timestamp("email_verified_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -108,15 +109,23 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  name: true,
-  email: true,
-  password: true,
-  googleId: true,
-  avatarUrl: true,
-  role: true,
-}).extend({
-  password: z.string().min(6).optional(),
+// Um código pendente por usuário. `email` é o endereço que o código comprova.
+export const emailVerificationCodes = pgTable("email_verification_codes", {
+  userId: text("user_id").primaryKey(),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  expiresAt: timestamp("expires_at").notNull(),
+});
+
+const emailField = z.string().trim().toLowerCase().email().max(254);
+
+// Só o que o cliente pode definir. googleId vem apenas do token verificado do Google.
+export const insertUserSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  email: emailField,
+  password: z.string().min(6).max(128),
+  role: z.enum(["MASTER", "DEPENDENT", "CONTROLLER"]).optional(),
 });
 
 export const googleAuthSchema = z.object({
@@ -130,8 +139,16 @@ export const loginSchema = z.object({
 });
 
 export const updateProfileSchema = z.object({
-  name: z.string().min(1).optional(),
-  email: z.string().email().optional(),
+  name: z.string().trim().min(1).max(80).optional(),
+  email: emailField.optional(),
+});
+
+export const requestEmailCodeSchema = z.object({
+  email: emailField.optional(),
+});
+
+export const verifyEmailSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/),
 });
 
 export const updateRoleSchema = z.object({
@@ -158,7 +175,7 @@ export const insertConnectionSchema = z.object({
   targetId: z.string().min(1),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
+export type InsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
 export type Medication = typeof medications.$inferSelect & { lastDoseAt?: number | null };
 export type InsertMedication = z.infer<typeof insertMedicationSchema>;
