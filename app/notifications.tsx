@@ -18,7 +18,7 @@ import Colors from "@/constants/colors";
 import { useTheme } from "@/lib/theme-context";
 import { cardShadow } from "@/lib/shadows";
 import { apiRequest, queryClient } from "@/lib/query-client";
-import { scheduleNextDoseNotification, cancelMedicationNotifications } from "@/lib/push-notifications";
+import { rescheduleAfterDose } from "@/lib/push-notifications";
 
 interface Notification {
   id: string;
@@ -228,9 +228,7 @@ export default function NotificationsScreen() {
     onSuccess: async ({ medId, notifId }) => {
       setTakingId(null);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      await cancelMedicationNotifications(medId);
-      const nextDoseTime = Date.now() + 8 * 60 * 60 * 1000; // fallback 8h
-      await scheduleNextDoseNotification(medId, "", nextDoseTime);
+      await rescheduleAfterDose(medId);
       markReadMutation.mutate(notifId);
       queryClient.invalidateQueries({ queryKey: ["/api/medications"] });
       queryClient.invalidateQueries({ queryKey: ["/api/schedules/history"] });
