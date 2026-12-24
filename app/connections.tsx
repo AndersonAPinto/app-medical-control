@@ -177,6 +177,8 @@ export default function ConnectionsScreen() {
       const msg = err.message || "";
       if (msg.includes("requiresUpgrade") || msg.includes("Limite")) {
         showUpgradeDialog();
+      } else if (msg.includes("Confirme seu e-mail")) {
+        router.push("/verify-email");
       } else {
         showInfoDialog("Não foi possível criar conexão", "Não foi possível criar a conexão.", "alert-circle", colors.danger, colors.danger);
       }

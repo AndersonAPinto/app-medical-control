@@ -234,6 +234,25 @@ export default function ProfileScreen() {
 
             <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
+            {user && !user.emailVerifiedAt && (
+              <>
+                <Pressable style={styles.menuItem} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/verify-email"); }}>
+                  <View style={[styles.menuIcon, { backgroundColor: colors.warningLight }]}>
+                    <Ionicons name="mail-unread-outline" size={18} color={colors.warning} />
+                  </View>
+                  <View style={styles.menuLabelRow}>
+                    <Text style={[styles.menuLabel, { color: colors.text }]}>Confirmar e-mail</Text>
+                    <View style={styles.planBadge}>
+                      <Text style={[styles.planBadgeText, { color: colors.warning }]}>Pendente</Text>
+                    </View>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                </Pressable>
+
+                <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+              </>
+            )}
+
             <Pressable style={styles.menuItem} onPress={handlePlanPress} disabled={upgrading}>
               <View style={[styles.menuIcon, { backgroundColor: colors.warningLight }]}>
                 <Ionicons name="star-outline" size={18} color={colors.warning} />

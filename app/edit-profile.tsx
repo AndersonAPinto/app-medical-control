@@ -37,11 +37,15 @@ export default function EditProfileScreen() {
     }
     setSaving(true);
     try {
-      await apiRequest("PATCH", "/api/auth/profile", {
-        name: name.trim(),
-        email: email.trim(),
-      });
+      const newEmail = email.trim().toLowerCase();
+      await apiRequest("PATCH", "/api/auth/profile", { name: name.trim() });
       await refreshUser();
+      // O e-mail só muda depois que o código enviado ao novo endereço é confirmado.
+      if (newEmail !== user?.email.toLowerCase()) {
+        await apiRequest("POST", "/api/auth/email/code", { email: newEmail });
+        router.replace({ pathname: "/verify-email", params: { email: newEmail, sent: "1" } });
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
     } catch (e: any) {

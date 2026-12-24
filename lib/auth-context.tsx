@@ -29,6 +29,7 @@ interface UserProfile {
   subscriptionCanceledAt?: string | null;
   subscriptionLastEventAt?: string | null;
   googleId?: string | null;
+  emailVerifiedAt?: string | null;
   linkedMasterId: string | null;
   avatarUrl?: string | null;
 }
