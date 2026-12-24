@@ -14,9 +14,10 @@ import {
   notifications,
   pushTokens,
   passwordResetTokens,
+  emailVerificationCodes,
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/neon-serverless";
-import { eq, and, or, inArray, desc, sql } from "drizzle-orm";
+import { eq, and, or, inArray, desc, sql, gt, lt } from "drizzle-orm";
 import ws from "ws";
 import { Pool, neonConfig } from "@neondatabase/serverless";
 
@@ -29,8 +30,25 @@ if (!process.env.DATABASE_URL) {
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 export const db = drizzle(pool);
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function revokeAccess(tx: Transaction, userId: string): Promise<void> {
+  await tx.execute(sql`delete from "session" where sess->>'userId' = ${userId}`);
+  await tx.delete(pushTokens).where(eq(pushTokens.userId, userId));
+  await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+  await tx.delete(emailVerificationCodes).where(eq(emailVerificationCodes.userId, userId));
+}
+
+/** As conexões aceitas voltam a pendentes e precisam de novo aceite. */
+async function suspendConnections(tx: Transaction, userId: string): Promise<void> {
+  await tx
+    .update(connections)
+    .set({ status: "PENDING" })
+    .where(or(eq(connections.masterId, userId), eq(connections.dependentId, userId)));
+}
+
 export interface IStorage {
-  createUser(user: InsertUser & { password?: string; googleId?: string }): Promise<User>;
+  createUser(user: InsertUser): Promise<User>;
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserById(id: string): Promise<User | undefined>;
   getUserByGoogleId(googleId: string): Promise<User | undefined>;
@@ -88,7 +106,12 @@ export interface IStorage {
   getPushTokensByUser(userId: string): Promise<PushToken[]>;
   deletePushToken(token: string): Promise<void>;
   updateUserAvatar(userId: string, avatarUrl: string | null): Promise<User>;
-  updatePassword(userId: string, hashedPassword: string): Promise<void>;
+  linkGoogle(userId: string, googleId: string, avatarUrl: string | null): Promise<User>;
+  claimAccountWithGoogle(userId: string, data: { googleId: string; email: string; avatarUrl: string | null }): Promise<User>;
+  resetPassword(userId: string, hashedPassword: string): Promise<void>;
+  saveEmailCode(userId: string, email: string, codeHash: string, expiresAt: Date): Promise<void>;
+  useEmailCodeAttempt(userId: string, maxAttempts: number): Promise<{ email: string; codeHash: string } | undefined>;
+  confirmEmail(userId: string, email: string): Promise<User>;
   createPasswordResetCode(userId: string, code: string, expiresAt: Date): Promise<void>;
   getPasswordResetByUser(userId: string): Promise<{ id: string; userId: string; code: string; expiresAt: Date } | undefined>;
   deletePasswordResetCode(id: string): Promise<void>;
@@ -97,7 +120,7 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
-  async createUser(user: InsertUser & { password?: string; googleId?: string }): Promise<User> {
+  async createUser(user: InsertUser): Promise<User> {
     const [created] = await db.insert(users).values(user).returning();
     return created;
   }
@@ -289,8 +312,90 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async updatePassword(userId: string, hashedPassword: string): Promise<void> {
-    await db.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
+  async linkGoogle(userId: string, googleId: string, avatarUrl: string | null): Promise<User> {
+    const [updated] = await db.update(users).set({ googleId, avatarUrl }).where(eq(users.id, userId)).returning();
+    return updated;
+  }
+
+  // O dono do e-mail entrou numa conta que nunca comprovou esse e-mail. Outra pessoa
+  // pode tê-la criado, então nada que dava acesso a ela continua valendo.
+  async claimAccountWithGoogle(
+    userId: string,
+    data: { googleId: string; email: string; avatarUrl: string | null },
+  ): Promise<User> {
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(users)
+        .set({ ...data, password: null, emailVerifiedAt: new Date() })
+        .where(eq(users.id, userId))
+        .returning();
+      await revokeAccess(tx, userId);
+      await suspendConnections(tx, userId);
+      return updated;
+    });
+  }
+
+  // Quem recebeu o código comprovou o e-mail, por isso a conta passa a verificada.
+  async resetPassword(userId: string, hashedPassword: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      const [user] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
+      if (!user) return;
+      const wasVerified = user.emailVerifiedAt !== null;
+      await tx
+        .update(users)
+        .set({
+          password: hashedPassword,
+          emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+          googleId: wasVerified ? user.googleId : null,
+        })
+        .where(eq(users.id, userId));
+      await revokeAccess(tx, userId);
+      if (!wasVerified) await suspendConnections(tx, userId);
+    });
+  }
+
+  async saveEmailCode(userId: string, email: string, codeHash: string, expiresAt: Date): Promise<void> {
+    await db
+      .insert(emailVerificationCodes)
+      .values({ userId, email, codeHash, expiresAt })
+      .onConflictDoUpdate({
+        target: emailVerificationCodes.userId,
+        set: { email, codeHash, expiresAt, attempts: 0 },
+      });
+  }
+
+  // Conta a tentativa na mesma instrução que lê o código, para que pedidos
+  // simultâneos não passem do limite.
+  async useEmailCodeAttempt(
+    userId: string,
+    maxAttempts: number,
+  ): Promise<{ email: string; codeHash: string } | undefined> {
+    const [row] = await db
+      .update(emailVerificationCodes)
+      .set({ attempts: sql`${emailVerificationCodes.attempts} + 1` })
+      .where(
+        and(
+          eq(emailVerificationCodes.userId, userId),
+          lt(emailVerificationCodes.attempts, maxAttempts),
+          gt(emailVerificationCodes.expiresAt, new Date()),
+        ),
+      )
+      .returning();
+    return row;
+  }
+
+  async confirmEmail(userId: string, email: string): Promise<User> {
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(users)
+        .set({ email, emailVerifiedAt: new Date() })
+        .where(eq(users.id, userId))
+        .returning();
+      await tx.delete(emailVerificationCodes).where(eq(emailVerificationCodes.userId, userId));
+      // Códigos enviados ao endereço anterior não podem mais redefinir a senha.
+      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+      return updated;
+    });
   }
 
   async createPasswordResetCode(userId: string, code: string, expiresAt: Date): Promise<void> {
@@ -331,6 +436,7 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(connections).where(ownConnections);
       await tx.delete(pushTokens).where(eq(pushTokens.userId, userId));
       await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+      await tx.delete(emailVerificationCodes).where(eq(emailVerificationCodes.userId, userId));
       await tx.update(users).set({ linkedMasterId: null }).where(eq(users.linkedMasterId, userId));
       await tx.execute(sql`delete from "session" where sess->>'userId' = ${userId}`);
       await tx.delete(users).where(eq(users.id, userId));
