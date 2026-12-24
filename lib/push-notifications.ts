@@ -114,3 +114,14 @@ export async function cancelMedicationNotifications(medicationId: string): Promi
         console.error("Failed to cancel local notifications:", error);
     }
 }
+
+/** Apaga lembretes agendados, avisos na bandeja e o contador do ícone. */
+export async function clearAllNotifications(): Promise<void> {
+    if (!Notifications) return;
+
+    await Promise.allSettled([
+        Notifications.cancelAllScheduledNotificationsAsync(),
+        Notifications.dismissAllNotificationsAsync(),
+        Notifications.setBadgeCountAsync(0),
+    ]);
+}

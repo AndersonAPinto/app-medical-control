@@ -308,8 +308,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/auth/logout", (req: Request, res: Response) => {
+  app.post("/api/auth/logout", async (req: Request, res: Response) => {
+    // Vale mesmo com a sessão expirada: quem tem o token é o próprio aparelho.
+    const pushToken = req.body?.pushToken;
+    if (typeof pushToken === "string" && pushToken) {
+      try {
+        await storage.deletePushToken(pushToken);
+      } catch (error) {
+        console.error("Logout push token error:", error);
+        return res.status(500).json({ message: "Server error" });
+      }
+    }
     req.session.destroy(() => {
+      res.clearCookie("toma.sid");
       res.json({ message: "Logged out" });
     });
   });
