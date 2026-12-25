@@ -13,7 +13,9 @@ import {
   requestEmailCodeSchema,
   verifyEmailSchema,
   type User,
+  type Medication,
 } from "@shared/schema";
+import { MAX_BACKDATE_MS, validateTakenAt } from "@shared/dose-time";
 import { OAuth2Client } from "google-auth-library";
 import bcrypt from "bcryptjs";
 import session from "express-session";
@@ -21,7 +23,7 @@ import connectPgSimple from "connect-pg-simple";
 import { sendPushToUsers } from "./services/push";
 import { sendCodeEmail } from "./services/email";
 import { fetchSubscription } from "./services/revenuecat";
-import { runDoseMonitorCycle } from "./services/dose-monitor";
+import { MISSED_GRACE_MS, runDoseMonitorCycle } from "./services/dose-monitor";
 import { randomInt } from "node:crypto";
 import {
   bearerToken,
@@ -179,6 +181,37 @@ async function createInAppAndPushNotification(params: {
     body: message,
     data: { type, relatedId },
   });
+}
+
+/** Dose tomada no horário mas registrada depois deixa de contar como atrasada. */
+async function clearMissedDose(med: Medication, lastTakenAt: number, takenAt: number): Promise<void> {
+  // Pelas pendências posteriores à última dose, e não por um horário calculado:
+  // o intervalo do remédio pode ter sido editado depois que o atraso foi marcado.
+  const open = (await storage.getSchedulesByOwner(med.ownerId)).filter(
+    (s) =>
+      s.medId === med.id &&
+      (s.status === "PENDING" || s.status === "MISSED") &&
+      s.timeMillis > lastTakenAt &&
+      takenAt <= s.timeMillis + MISSED_GRACE_MS,
+  );
+  const wasMissed = open.some((s) => s.status === "MISSED");
+  for (const schedule of open) {
+    await storage.updateScheduleStatus(schedule.id, "RESOLVED");
+  }
+  if (!wasMissed) return;
+
+  // Os responsáveis já receberam o alerta de atraso: avisa que a dose foi tomada.
+  const dependent = await storage.getUserById(med.ownerId);
+  if (dependent?.role !== "DEPENDENT") return;
+  for (const recipientId of await getMasterAndControllerRecipients(dependent.id)) {
+    await createInAppAndPushNotification({
+      userId: recipientId,
+      type: "DOSE_REGISTERED",
+      title: "Dose registrada",
+      message: `${dependent.name}: a dose de ${med.name} não atrasou, só foi registrada depois.`,
+      relatedId: med.id,
+    });
+  }
 }
 
 function resolvePlanTypeFromSubscription(
@@ -1009,6 +1042,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Desfaz uma dose marcada por engano. Só a última de cada remédio, para não abrir
+  // buracos no meio do histórico que mudariam o cálculo das seguintes.
+  app.delete("/api/schedules/:id", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const userId = req.session.userId!;
+      const schedule = await storage.getScheduleById(String(req.params.id));
+      if (!schedule || schedule.ownerId !== userId || schedule.status !== "TAKEN") {
+        return res.status(404).json({ message: "Dose não encontrada" });
+      }
+      // Mais antiga que isso não daria para registrar de novo.
+      if (schedule.timeMillis < Date.now() - MAX_BACKDATE_MS) {
+        return res.status(400).json({ message: "Só dá para desfazer doses das últimas 48 horas" });
+      }
+      const med = await storage.getMedicationById(schedule.medId);
+      if (!med || med.ownerId !== userId) {
+        return res.status(404).json({ message: "Este remédio não está mais na sua lista" });
+      }
+      const taken = await storage.getConfirmedSchedulesByOwner(userId);
+      if (taken.some((s) => s.medId === med.id && s.timeMillis > schedule.timeMillis)) {
+        return res.status(400).json({ message: "Só a última dose deste remédio pode ser desfeita" });
+      }
+      if (!(await storage.deleteSchedule(schedule.id, userId))) {
+        return res.status(404).json({ message: "Dose não encontrada" });
+      }
+      // Quem decide é a pessoa: doses registradas sem estoque não descontaram nada.
+      if (req.query.restoreStock === "true") {
+        await storage.updateMedicationStock(med.id, med.currentStock + 1);
+      }
+      res.json({ message: "Dose desfeita" });
+    } catch (error) {
+      console.error("Undo dose error:", error);
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
   app.post("/api/medications/:id/take-dose", requireAuth, async (req: Request, res: Response) => {
     try {
       const medId = req.params.id;
@@ -1030,20 +1098,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const nextDoseTime = lastSchedule.timeMillis + med.intervalInHours * 60 * 60 * 1000;
         const canTakeDose = now >= nextDoseTime - 5 * 60 * 1000;
         if (!canTakeDose) {
-          return res.status(400).json({ message: "Too early to take this dose" });
+          return res.status(400).json({ message: "Ainda não está na hora desta dose" });
         }
+      }
+
+      // Horário real da tomada, quando a pessoa marca depois de ter tomado.
+      // A próxima dose passa a ser contada a partir dele.
+      const rawTakenAt = req.body?.takenAt;
+      let takenAt = now;
+      if (rawTakenAt !== undefined && rawTakenAt !== null) {
+        if (
+          typeof rawTakenAt !== "number" ||
+          !Number.isFinite(rawTakenAt) ||
+          validateTakenAt(rawTakenAt, now, lastSchedule?.timeMillis ?? null)
+        ) {
+          return res.status(400).json({ message: "Horário da dose inválido" });
+        }
+        takenAt = Math.min(Math.round(rawTakenAt), now);
       }
 
       const schedule = await storage.createSchedule({
         medId,
-        timeMillis: now,
+        timeMillis: takenAt,
         status: "TAKEN",
-        confirmedAt: now,
+        confirmedAt: takenAt,
         ownerId: userId,
       });
 
       if (med.currentStock > 0) {
         await storage.updateMedicationStock(medId, med.currentStock - 1);
+      }
+
+      if (lastSchedule) {
+        try {
+          await clearMissedDose(med, lastSchedule.timeMillis, takenAt);
+        } catch (error) {
+          console.error("Clear missed dose error:", error);
+        }
       }
 
       const newStock = Math.max(0, med.currentStock - 1);

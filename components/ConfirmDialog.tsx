@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Modal,
   Pressable,
+  ScrollView,
   ActivityIndicator,
   PixelRatio,
   useWindowDimensions,
@@ -27,6 +28,9 @@ interface ConfirmDialogProps {
   singleAction?: boolean;
   dismissOnBackdrop?: boolean;
   loading?: boolean;
+  confirmDisabled?: boolean;
+  /** Conteúdo extra entre a mensagem e os botões. */
+  children?: React.ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -43,6 +47,8 @@ export default function ConfirmDialog({
   singleAction = false,
   dismissOnBackdrop = true,
   loading = false,
+  confirmDisabled = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -91,10 +97,15 @@ export default function ConfirmDialog({
             <Ionicons name={icon} size={32} color={resolvedIconColor} />
           </View>
 
-          <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-          <Text style={[styles.message, { color: colors.textSecondary }]}>
-            {message}
-          </Text>
+          {/* Em tela baixa o meio rola e os botões continuam à vista. */}
+          <ScrollView style={styles.body} bounces={false}>
+            <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+            <Text style={[styles.message, { color: colors.textSecondary }]}>
+              {message}
+            </Text>
+
+            {children}
+          </ScrollView>
 
           <View style={[styles.actions, shouldStackActions && styles.actionsStacked]}>
             {!singleAction && (
@@ -128,10 +139,10 @@ export default function ConfirmDialog({
                 shouldStackActions && styles.stackedBtn,
                 { backgroundColor: accentColor },
                 pressed && { opacity: 0.8 },
-                loading && { opacity: 0.6 },
+                (loading || confirmDisabled) && { opacity: 0.6 },
               ]}
               onPress={onConfirm}
-              disabled={loading}
+              disabled={loading || confirmDisabled}
             >
               {loading ? (
                 <ActivityIndicator size="small" color="#fff" />
@@ -167,6 +178,7 @@ const styles = StyleSheet.create({
   dialog: {
     width: "100%",
     maxWidth: 380,
+    maxHeight: "90%",
     borderRadius: 20,
     paddingTop: 28,
     paddingBottom: 20,
@@ -181,6 +193,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 16,
     alignSelf: "center",
+  },
+  body: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   title: {
     fontSize: 18,

@@ -90,6 +90,7 @@ export interface IStorage {
   getConfirmedSchedulesByOwner(ownerId: string): Promise<DoseSchedule[]>;
   createSchedule(schedule: Omit<DoseSchedule, "id">): Promise<DoseSchedule>;
   updateScheduleStatus(id: string, status: string, confirmedAt?: number): Promise<void>;
+  deleteSchedule(id: string, ownerId: string): Promise<boolean>;
   createConnection(masterId: string, dependentId: string): Promise<Connection>;
   getConnectionsByMaster(masterId: string): Promise<Connection[]>;
   getConnectionsByDependent(dependentId: string): Promise<Connection[]>;
@@ -237,6 +238,13 @@ export class DatabaseStorage implements IStorage {
 
   async updateScheduleStatus(id: string, status: string, confirmedAt?: number): Promise<void> {
     await db.update(doseSchedules).set({ status, confirmedAt: confirmedAt ?? null }).where(eq(doseSchedules.id, id));
+  }
+
+  async deleteSchedule(id: string, ownerId: string): Promise<boolean> {
+    const removed = await db.delete(doseSchedules)
+      .where(and(eq(doseSchedules.id, id), eq(doseSchedules.ownerId, ownerId)))
+      .returning({ id: doseSchedules.id });
+    return removed.length > 0;
   }
 
   async createConnection(masterId: string, dependentId: string): Promise<Connection> {

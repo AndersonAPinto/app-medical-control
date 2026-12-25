@@ -20,7 +20,8 @@ import { useTheme } from "@/lib/theme-context";
 import { cardShadow, smallShadow } from "@/lib/shadows";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { SkeletonList } from "@/components/SkeletonCard";
-import { cancelMedicationNotifications } from "@/lib/push-notifications";
+import { MAX_BACKDATE_MS } from "@shared/dose-time";
+import { cancelMedicationNotifications, rescheduleFromHistory } from "@/lib/push-notifications";
 
 interface Medication {
   id: string;
@@ -128,7 +129,7 @@ function MedicationDetailCard({ med, onDeleteRequest, onEdit, colors }: { med: M
   );
 }
 
-function HistoryItem({ entry, colors }: { entry: HistoryEntry; colors: typeof Colors.light }) {
+function HistoryItem({ entry, colors, onUndo }: { entry: HistoryEntry; colors: typeof Colors.light; onUndo?: () => void }) {
   const confirmedDate = entry.confirmedAt ? new Date(entry.confirmedAt) : new Date(entry.timeMillis);
   const formattedDate = confirmedDate.toLocaleDateString("pt-BR", {
     day: "2-digit",
@@ -152,6 +153,11 @@ function HistoryItem({ entry, colors }: { entry: HistoryEntry; colors: typeof Co
       <View style={styles.historyTime}>
         <Text style={[styles.historyDate, { color: colors.textSecondary }]}>{formattedDate}</Text>
         <Text style={[styles.historyHour, { color: colors.text }]}>{formattedTime}</Text>
+        {onUndo && (
+          <Pressable onPress={onUndo} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Desfazer a dose de ${entry.medicationName}`}>
+            <Text style={[styles.historyUndo, { color: colors.danger }]}>Desfazer</Text>
+          </Pressable>
+        )}
       </View>
     </View>
   );
@@ -189,6 +195,32 @@ export default function MedicationsScreen() {
 
   const medications = medsQuery.data || [];
   const history = historyQuery.data || [];
+
+  // O histórico vem do mais novo para o mais antigo: só a primeira dose de cada remédio pode ser desfeita.
+  const undoableIds = new Set<string>();
+  const seenMeds = new Set<string>();
+  for (const entry of history) {
+    const recent = Number(entry.timeMillis) >= Date.now() - MAX_BACKDATE_MS;
+    if (recent && !seenMeds.has(entry.medId) && medications.some((med) => med.id === entry.medId)) undoableIds.add(entry.id);
+    seenMeds.add(entry.medId);
+  }
+
+  const [undoEntry, setUndoEntry] = useState<HistoryEntry | null>(null);
+  const [restoreStock, setRestoreStock] = useState(true);
+
+  const undoMutation = useMutation({
+    mutationFn: async ({ entry, restore }: { entry: HistoryEntry; restore: boolean }) => {
+      await apiRequest("DELETE", `/api/schedules/${entry.id}?restoreStock=${restore}`);
+      return entry.medId;
+    },
+    onSuccess: async (medId) => {
+      setUndoEntry(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      queryClient.invalidateQueries({ queryKey: ["/api/medications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/schedules/history"] });
+      await rescheduleFromHistory(medId);
+    },
+  });
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -280,7 +312,21 @@ export default function MedicationsScreen() {
             <FlatList
               data={history}
               keyExtractor={(item) => item.id}
-              renderItem={({ item }) => <HistoryItem entry={item} colors={colors} />}
+              renderItem={({ item }) => (
+                <HistoryItem
+                  entry={item}
+                  colors={colors}
+                  onUndo={
+                    undoableIds.has(item.id)
+                      ? () => {
+                          undoMutation.reset();
+                          setRestoreStock(true);
+                          setUndoEntry(item);
+                        }
+                      : undefined
+                  }
+                />
+              )}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
               ListHeaderComponent={
@@ -302,6 +348,37 @@ export default function MedicationsScreen() {
           )}
         </>
       )}
+
+      <ConfirmDialog
+        visible={!!undoEntry}
+        title="Desfazer dose"
+        message={undoEntry ? `Apagar a dose de ${undoEntry.medicationName} das ${new Date(undoEntry.timeMillis).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}? Para corrigir o horário, desfaça e registre de novo.` : ""}
+        icon="arrow-undo-outline"
+        iconColor={colors.danger}
+        confirmLabel="Desfazer"
+        cancelLabel="Voltar"
+        confirmColor={colors.danger}
+        loading={undoMutation.isPending}
+        onConfirm={() => {
+          if (undoEntry) undoMutation.mutate({ entry: undoEntry, restore: restoreStock });
+        }}
+        onCancel={() => {
+          if (!undoMutation.isPending) setUndoEntry(null);
+        }}
+      >
+        <Pressable
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: -8, marginBottom: 20 }}
+          onPress={() => setRestoreStock((value) => !value)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: restoreStock }}
+        >
+          <Ionicons name={restoreStock ? "checkbox" : "square-outline"} size={22} color={colors.tint} />
+          <Text style={{ color: colors.text, fontSize: 14 }}>Devolver 1 unidade ao estoque</Text>
+        </Pressable>
+        {!!undoMutation.error && (
+          <Text style={{ color: colors.danger, textAlign: "center", marginBottom: 16 }}>{undoMutation.error.message}</Text>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         visible={!!confirmDelete}
@@ -500,6 +577,11 @@ const styles = StyleSheet.create({
   historyDate: {
     fontSize: 12,
     fontFamily: "Inter_500Medium",
+  },
+  historyUndo: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    marginTop: 8,
   },
   historyHour: {
     fontSize: 13,

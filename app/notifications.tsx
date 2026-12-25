@@ -18,6 +18,9 @@ import Colors from "@/constants/colors";
 import { useTheme } from "@/lib/theme-context";
 import { cardShadow } from "@/lib/shadows";
 import { apiRequest, queryClient } from "@/lib/query-client";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { getDoseAction } from "@/lib/dose-actions";
+import DoseConfirmDialog, { type DoseConfirmMed } from "@/components/DoseConfirmDialog";
 import { rescheduleAfterDose } from "@/lib/push-notifications";
 
 interface Notification {
@@ -119,6 +122,7 @@ function NotificationCard({
   onTakeNow,
   onSkip,
   isTaking,
+  doseAction,
 }: {
   notification: Notification;
   colors: typeof Colors.light;
@@ -126,11 +130,11 @@ function NotificationCard({
   onTakeNow?: () => void;
   onSkip?: () => void;
   isTaking?: boolean;
+  doseAction: "due" | "done" | null;
 }) {
   const icon = getNotificationIcon(notification.type);
   const iconColor = colors[icon.colorKey];
   const iconBg = getIconBgColor(icon.colorKey, colors);
-  const isDoseAction = notification.type === "DOSE_DUE" || notification.type === "DOSE_MISSED";
 
   return (
     <Pressable
@@ -155,7 +159,10 @@ function NotificationCard({
           {formatRelativeTime(notification.createdAt)}
         </Text>
 
-        {isDoseAction && notification.relatedId && (
+        {doseAction === "done" && (
+          <Text style={[styles.cardTime, { color: colors.success }]}>✓ Dose já registrada</Text>
+        )}
+        {doseAction === "due" && (
           <View style={styles.actionRow}>
             <Pressable
               style={({ pressed }) => [styles.actionBtn, { backgroundColor: colors.successLight }, pressed && { opacity: 0.7 }]}
@@ -220,22 +227,27 @@ export default function NotificationsScreen() {
     },
   });
 
+  const medsQuery = useQuery<DoseConfirmMed[]>({
+    queryKey: ["/api/medications"],
+  });
+  const [confirming, setConfirming] = React.useState<{ medId: string; notifId: string } | null>(null);
+  const confirmingMed = medsQuery.data?.find((med) => med.id === confirming?.medId) ?? null;
+
   const takeDoseMutation = useMutation({
-    mutationFn: async ({ medId, notifId }: { medId: string; notifId: string }) => {
-      await apiRequest("POST", `/api/medications/${medId}/take-dose`);
-      return { medId, notifId };
+    mutationFn: async ({ medId, notifId, takenAt }: { medId: string; notifId: string; takenAt: number | null }) => {
+      await apiRequest("POST", `/api/medications/${medId}/take-dose`, takenAt === null ? undefined : { takenAt });
+      return { medId, notifId, takenAt: takenAt ?? Date.now() };
     },
-    onSuccess: async ({ medId, notifId }) => {
+    onSuccess: async ({ medId, notifId, takenAt }) => {
       setTakingId(null);
+      setConfirming(null);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      await rescheduleAfterDose(medId);
+      await rescheduleAfterDose(medId, takenAt);
       markReadMutation.mutate(notifId);
       queryClient.invalidateQueries({ queryKey: ["/api/medications"] });
       queryClient.invalidateQueries({ queryKey: ["/api/schedules/history"] });
     },
-    onError: () => {
-      setTakingId(null);
-    },
+    onError: () => setTakingId(null),
   });
 
   const notifications = notificationsQuery.data || [];
@@ -249,8 +261,8 @@ export default function NotificationsScreen() {
 
   const handleTakeNow = (notification: Notification) => {
     if (!notification.relatedId) return;
-    setTakingId(notification.id);
-    takeDoseMutation.mutate({ medId: notification.relatedId, notifId: notification.id });
+    takeDoseMutation.reset();
+    setConfirming({ medId: notification.relatedId, notifId: notification.id });
   };
 
   const handleSkip = (notification: Notification) => {
@@ -313,6 +325,7 @@ export default function NotificationsScreen() {
           renderItem={({ item }) => (
             <NotificationCard
               notification={item}
+              doseAction={getDoseAction(item, notifications, medsQuery.data || [])}
               colors={colors}
               onPress={() => handleNotificationPress(item)}
               onTakeNow={() => handleTakeNow(item)}
@@ -342,6 +355,27 @@ export default function NotificationsScreen() {
           }
         />
       )}
+
+      <DoseConfirmDialog
+        med={confirmingMed}
+        loading={takeDoseMutation.isPending}
+        errorMessage={takeDoseMutation.error?.message}
+        onConfirm={(takenAt) => {
+          if (!confirming) return;
+          setTakingId(confirming.notifId);
+          takeDoseMutation.mutate({ ...confirming, takenAt });
+        }}
+        onCancel={() => { if (!takeDoseMutation.isPending) setConfirming(null); }}
+      />
+      <ConfirmDialog
+        visible={!!confirming && medsQuery.isSuccess && !confirmingMed}
+        title="Remédio não encontrado"
+        message="Este remédio não está mais na sua lista."
+        singleAction
+        confirmLabel="Entendi"
+        onConfirm={() => setConfirming(null)}
+        onCancel={() => setConfirming(null)}
+      />
     </View>
   );
 }

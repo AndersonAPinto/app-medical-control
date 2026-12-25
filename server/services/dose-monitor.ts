@@ -3,7 +3,7 @@ import { storage } from "../storage";
 import { sendPushToUsers } from "./push";
 
 const CHECK_INTERVAL_MS = 60 * 1000;
-const MISSED_GRACE_MS = 60 * 60 * 1000;
+export const MISSED_GRACE_MS = 60 * 60 * 1000;
 
 let monitorHandle: ReturnType<typeof setInterval> | null = null;
 
