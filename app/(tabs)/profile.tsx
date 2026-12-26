@@ -18,6 +18,7 @@ import Colors from "@/constants/colors";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
 import { apiRequest } from "@/lib/query-client";
+import { hasExactAlarmSetting, openExactAlarmSettings } from "@/lib/exact-alarm";
 import { cardShadow } from "@/lib/shadows";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import AvatarPicker from "@/components/AvatarPicker";
@@ -233,6 +234,20 @@ export default function ProfileScreen() {
             </Pressable>
 
             <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+
+            {hasExactAlarmSetting && (
+              <>
+                <Pressable style={styles.menuItem} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); openExactAlarmSettings(); }}>
+                  <View style={[styles.menuIcon, { backgroundColor: colors.tintLight }]}>
+                    <Ionicons name="alarm-outline" size={18} color={colors.tint} />
+                  </View>
+                  <Text style={[styles.menuLabel, { color: colors.text }]}>Alarmes e lembretes</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                </Pressable>
+
+                <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+              </>
+            )}
 
             {user && !user.emailVerifiedAt && (
               <>
