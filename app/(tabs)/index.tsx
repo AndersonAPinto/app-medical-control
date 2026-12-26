@@ -22,6 +22,7 @@ import Animated, {
 } from "react-native-reanimated";
 import DoseConfirmDialog from "@/components/DoseConfirmDialog";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import ExactAlarmPrompt from "@/components/ExactAlarmPrompt";
 import { SkeletonList } from "@/components/SkeletonCard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -543,6 +544,8 @@ export default function DashboardScreen() {
         onConfirm={(takenAt) => { if (confirmMed) confirmMutation.mutate({ med: confirmMed, takenAt }); }}
         onCancel={() => { if (!confirmMutation.isPending) setConfirmMed(null); }}
       />
+
+      <ExactAlarmPrompt hasMedications={medications.length > 0} />
 
       <ConfirmDialog
         visible={showDepsLimitDialog}

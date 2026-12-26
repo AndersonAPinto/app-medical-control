@@ -5,6 +5,10 @@ import { apiRequest } from "@/lib/query-client";
 // Only load when running in a development build or production
 const isExpoGo = Constants.executionEnvironment === "storeClient";
 
+// Também usado pelo servidor (server/services/push.ts). O Android não deixa o app
+// mudar o som de uma categoria já criada: para mudar, é preciso um ID novo.
+const DOSE_CHANNEL_ID = "lembretes-remedio";
+
 let Notifications: typeof import("expo-notifications") | null = null;
 
 if (!isExpoGo) {
@@ -20,6 +24,22 @@ if (!isExpoGo) {
     });
 }
 
+/** Sem uma categoria própria o aviso cai na genérica da biblioteca. */
+async function ensureDoseChannel(): Promise<void> {
+    if (!Notifications) return;
+
+    // Sem a chave "sound" o canal usa o som de notificação padrão do aparelho.
+    await Notifications.setNotificationChannelAsync(DOSE_CHANNEL_ID, {
+        name: "Lembretes de remédio",
+        importance: Notifications.AndroidImportance.MAX,
+        enableVibrate: true,
+        vibrationPattern: [0, 500, 250, 500],
+        lightColor: "#0D9488",
+    });
+}
+
+ensureDoseChannel().catch((error) => console.error("Failed to create dose channel:", error));
+
 function getProjectId(): string | undefined {
     return (
         Constants.expoConfig?.extra?.eas?.projectId ||
@@ -32,6 +52,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     if (!Notifications) return null;
 
     try {
+        // O Android 13+ só mostra o pedido de permissão depois de existir uma categoria.
+        await ensureDoseChannel();
+
         const settings = await Notifications.getPermissionsAsync();
         let finalStatus = settings.status;
 
@@ -43,13 +66,6 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
         if (finalStatus !== "granted") {
             return null;
         }
-
-        await Notifications.setNotificationChannelAsync("default", {
-            name: "Default",
-            importance: Notifications.AndroidImportance.MAX,
-            vibrationPattern: [0, 250, 250, 250],
-            lightColor: "#0D9488",
-        });
 
         const tokenResult = await Notifications.getExpoPushTokenAsync({
             projectId: getProjectId(),
@@ -81,6 +97,8 @@ export async function scheduleNextDoseNotification(
             return null;
         }
 
+        await ensureDoseChannel();
+
         const identifier = await Notifications.scheduleNotificationAsync({
             content: {
                 title: "Hora do Medicamento",
@@ -89,7 +107,11 @@ export async function scheduleNextDoseNotification(
                 sound: true,
                 priority: Notifications.AndroidNotificationPriority.MAX,
             },
-            trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date,
+                channelId: DOSE_CHANNEL_ID,
+            },
         });
 
         return identifier;

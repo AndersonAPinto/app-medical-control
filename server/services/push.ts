@@ -12,6 +12,8 @@ interface ExpoMessage {
     title: string;
     body: string;
     data?: Record<string, unknown>;
+    priority?: "high";
+    channelId?: string;
 }
 
 interface ExpoPushResponseItem {
@@ -22,6 +24,10 @@ interface ExpoPushResponseItem {
         error?: string;
     };
 }
+
+// Mesmo ID criado pelo app em lib/push-notifications.ts. Versões antigas, sem a
+// categoria, continuam recebendo pela genérica.
+const DOSE_CHANNEL_ID = "lembretes-remedio";
 
 function isExpoToken(token: string): boolean {
     return token.startsWith("ExponentPushToken[") || token.startsWith("ExpoPushToken[");
@@ -36,12 +42,15 @@ export async function sendPushToUsers(userIds: string[], payload: PushPayload): 
 
     if (tokens.length === 0) return;
 
+    const isDoseAlert = String(payload.data?.type ?? "").startsWith("DOSE_");
+
     const messages: ExpoMessage[] = tokens.map((token) => ({
         to: token,
         sound: "default",
         title: payload.title,
         body: payload.body,
         data: payload.data,
+        ...(isDoseAlert ? { priority: "high" as const, channelId: DOSE_CHANNEL_ID } : {}),
     }));
 
     try {
