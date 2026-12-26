@@ -20,7 +20,7 @@ import Colors from "@/constants/colors";
 import { apiRequest, queryClient } from "@/lib/query-client";
 import { useTheme } from "@/lib/theme-context";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { scheduleNextDoseNotification, cancelMedicationNotifications } from "@/lib/push-notifications";
+import { rescheduleFromHistory } from "@/lib/push-notifications";
 
 interface Medication {
   id: string;
@@ -82,9 +82,7 @@ export default function EditMedicationScreen() {
     },
     onSuccess: async (data) => {
       if (data && data.id) {
-        await cancelMedicationNotifications(data.id);
-        const nextDoseTime = Date.now() + intervalInHours * 60 * 60 * 1000;
-        await scheduleNextDoseNotification(data.id, data.name, nextDoseTime);
+        await rescheduleFromHistory(data.id, true);
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       queryClient.invalidateQueries({ queryKey: ["/api/medications"] });

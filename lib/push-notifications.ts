@@ -128,8 +128,7 @@ export async function clearAllNotifications(): Promise<void> {
 }
 
 /** Reagenda o lembrete após uma dose, com o nome e o intervalo do próprio remédio. */
-export async function rescheduleAfterDose(medicationId: string): Promise<void> {
-    const takenAt = Date.now();
+export async function rescheduleAfterDose(medicationId: string, takenAt: number = Date.now()): Promise<void> {
     await cancelMedicationNotifications(medicationId);
 
     try {
@@ -138,6 +137,26 @@ export async function rescheduleAfterDose(medicationId: string): Promise<void> {
         await scheduleNextDoseNotification(medicationId, med.name, takenAt + med.intervalInHours * 60 * 60 * 1000);
     } catch (error) {
         // Sem os dados do remédio, melhor não agendar um horário errado: o push do servidor cobre.
+        console.error("Failed to reschedule reminder:", error);
+    }
+}
+
+/**
+ * Refaz o lembrete a partir da última dose registrada. Sem dose registrada, só agenda se
+ * `countFromNow`, como no cadastro.
+ */
+export async function rescheduleFromHistory(medicationId: string, countFromNow = false): Promise<void> {
+    await cancelMedicationNotifications(medicationId);
+
+    try {
+        const res = await apiRequest("GET", "/api/medications");
+        const meds: { id: string; name: string; intervalInHours: number; lastDoseAt: number | null }[] = await res.json();
+        const med = meds.find((item) => item.id === medicationId);
+        const from = med?.lastDoseAt ?? (countFromNow ? Date.now() : null);
+        if (med && from !== null) {
+            await scheduleNextDoseNotification(med.id, med.name, from + med.intervalInHours * 60 * 60 * 1000);
+        }
+    } catch (error) {
         console.error("Failed to reschedule reminder:", error);
     }
 }

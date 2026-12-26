@@ -20,6 +20,7 @@ import Animated, {
   FadeOut,
   Easing,
 } from "react-native-reanimated";
+import DoseConfirmDialog from "@/components/DoseConfirmDialog";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { SkeletonList } from "@/components/SkeletonCard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -257,17 +258,17 @@ export default function DashboardScreen() {
   });
 
   const confirmMutation = useMutation({
-    mutationFn: async (med: Medication) => {
-      await apiRequest("POST", `/api/medications/${med.id}/take-dose`);
-      return med;
+    mutationFn: async ({ med, takenAt }: { med: Medication; takenAt: number | null }) => {
+      await apiRequest("POST", `/api/medications/${med.id}/take-dose`, takenAt === null ? undefined : { takenAt });
+      return { med, takenAt: takenAt ?? Date.now() };
     },
-    onSuccess: async (med: Medication) => {
+    onSuccess: async ({ med, takenAt }) => {
       setConfirmMed(null);
       setLastTakenMedId(med.id);
       setTimeout(() => setLastTakenMedId(null), 1800);
 
       await cancelMedicationNotifications(med.id);
-      const nextDoseTime = Date.now() + med.intervalInHours * 60 * 60 * 1000;
+      const nextDoseTime = takenAt + med.intervalInHours * 60 * 60 * 1000;
       await scheduleNextDoseNotification(med.id, med.name, nextDoseTime);
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -278,15 +279,15 @@ export default function DashboardScreen() {
         queryClient.invalidateQueries({ queryKey: ["/api/dependents"] });
       }
     },
-    onError: () => {
-      setConfirmMed(null);
-    },
   });
+
+  const { reset: resetConfirm } = confirmMutation;
 
   const handleDosePress = useCallback((med: Medication) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    resetConfirm();
     setConfirmMed(med);
-  }, []);
+  }, [resetConfirm]);
 
   const medications = medsQuery.data || [];
   const dependents = dependentsQuery.data || [];
@@ -535,17 +536,11 @@ export default function DashboardScreen() {
 
       {(!isMaster || activeTab === "meds") ? renderMedsContent() : renderDepsContent()}
 
-      <ConfirmDialog
-        visible={!!confirmMed}
-        title="Confirmar Dose"
-        message={confirmMed ? `Registrar dose de ${confirmMed.name} (${confirmMed.dosage})?\n\nEstoque atual: ${confirmMed.currentStock} un.` : ""}
-        icon="medical"
-        iconColor={colors.success}
-        confirmLabel="Tomei"
-        cancelLabel="Cancelar"
-        confirmColor={colors.success}
+      <DoseConfirmDialog
+        med={confirmMed}
         loading={confirmMutation.isPending}
-        onConfirm={() => { if (confirmMed) confirmMutation.mutate(confirmMed); }}
+        errorMessage={confirmMutation.error?.message}
+        onConfirm={(takenAt) => { if (confirmMed) confirmMutation.mutate({ med: confirmMed, takenAt }); }}
         onCancel={() => { if (!confirmMutation.isPending) setConfirmMed(null); }}
       />
 
