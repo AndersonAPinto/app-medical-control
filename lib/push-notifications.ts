@@ -7,7 +7,10 @@ const isExpoGo = Constants.executionEnvironment === "storeClient";
 
 // Também usado pelo servidor (server/services/push.ts). O Android não deixa o app
 // mudar o som de uma categoria já criada: para mudar, é preciso um ID novo.
-const DOSE_CHANNEL_ID = "lembretes-remedio";
+const DOSE_CHANNEL_ID = "alarme-remedio";
+const OLD_DOSE_CHANNEL_ID = "lembretes-remedio";
+// Precisa estar também em "sounds" no app.json: o arquivo vai dentro do build.
+const DOSE_SOUND = "alarme_remedio.wav";
 
 let Notifications: typeof import("expo-notifications") | null = null;
 
@@ -28,14 +31,16 @@ if (!isExpoGo) {
 async function ensureDoseChannel(): Promise<void> {
     if (!Notifications) return;
 
-    // Sem a chave "sound" o canal usa o som de notificação padrão do aparelho.
+    // Toca como notificação comum: respeita o silencioso e o Não perturbe.
     await Notifications.setNotificationChannelAsync(DOSE_CHANNEL_ID, {
         name: "Lembretes de remédio",
         importance: Notifications.AndroidImportance.MAX,
+        sound: DOSE_SOUND,
         enableVibrate: true,
-        vibrationPattern: [0, 500, 250, 500],
+        vibrationPattern: [0, 800, 300, 800, 300, 800],
         lightColor: "#0D9488",
     });
+    await Notifications.deleteNotificationChannelAsync(OLD_DOSE_CHANNEL_ID);
 }
 
 ensureDoseChannel().catch((error) => console.error("Failed to create dose channel:", error));
@@ -104,7 +109,7 @@ export async function scheduleNextDoseNotification(
                 title: "Hora do Medicamento",
                 body: `Está na hora do remédio ${medicationName}.`,
                 data: { type: "DOSE_DUE", relatedId: medicationId, medicationId },
-                sound: true,
+                sound: DOSE_SOUND,
                 priority: Notifications.AndroidNotificationPriority.MAX,
             },
             trigger: {

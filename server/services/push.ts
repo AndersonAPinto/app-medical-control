@@ -27,7 +27,7 @@ interface ExpoPushResponseItem {
 
 // Mesmo ID criado pelo app em lib/push-notifications.ts. Versões antigas, sem a
 // categoria, continuam recebendo pela genérica.
-const DOSE_CHANNEL_ID = "lembretes-remedio";
+const DOSE_CHANNEL_ID = "alarme-remedio";
 
 function isExpoToken(token: string): boolean {
     return token.startsWith("ExponentPushToken[") || token.startsWith("ExpoPushToken[");
