@@ -2,7 +2,7 @@
   "expo": {
     "name": "Toma Aí",
     "slug": "medcontrol",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "medcontrol",
@@ -64,7 +64,8 @@
         "expo-notifications",
         {
           "icon": "./assets/images/notification-icon.png",
-          "color": "#0D9488"
+          "color": "#0D9488",
+          "sounds": ["./assets/sounds/alarme_remedio.wav"]
         }
       ],
       "@react-native-google-signin/google-signin",

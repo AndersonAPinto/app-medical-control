@@ -206,10 +206,12 @@ const styles = StyleSheet.create({
   content: { gap: 12, marginTop: -8, marginBottom: 20 },
   segment: { flexDirection: "row", borderRadius: 12, padding: 4, gap: 4 },
   segmentItem: { flex: 1, minHeight: 36, borderRadius: 9, justifyContent: "center", alignItems: "center", paddingHorizontal: 8 },
-  segmentText: { fontSize: 13, fontWeight: "600" as const, textAlign: "center" },
+  // Sem "stretch" o Android mede o texto mais estreito do que desenha em alguns
+  // aparelhos (fonte do sistema trocada) e corta o fim: "Hoj", "10:1".
+  segmentText: { alignSelf: "stretch", fontSize: 13, fontWeight: "600" as const, textAlign: "center" },
   timeRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   stepBtn: { width: 46, height: 46, borderRadius: 12, borderWidth: 1, justifyContent: "center", alignItems: "center" },
   timeBox: { flex: 1, minHeight: 52, borderRadius: 12, borderWidth: 1, justifyContent: "center", alignItems: "center" },
-  timeText: { fontSize: 22, fontWeight: "700" as const },
+  timeText: { alignSelf: "stretch", fontSize: 22, fontWeight: "700" as const, textAlign: "center" },
   hint: { fontSize: 13, textAlign: "center" },
 });
